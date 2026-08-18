@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 import tempfile
@@ -7,6 +8,22 @@ import needle_haystack as nh
 
 
 class ChallengeSuiteTests(unittest.TestCase):
+    def test_semantic_questions_have_one_unique_signature_per_depth(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = nh.generate_challenge_files(
+                Path(directory) / "semantic.txt", "semantic", 5_000,
+                [0.05, 0.25, 0.5, 0.75, 0.95], 11, 4.0, "semantic archive",
+            )
+            questions = [
+                line.split(": ", 1)[1]
+                for line in manifest["question"].splitlines()
+                if line.startswith("- ")
+            ]
+            self.assertEqual(len(questions), len(set(questions)))
+            self.assertTrue(all("authoritative current finding" in question for question in questions))
+            self.assertIn("record IDs only", manifest["question"])
+            self.assertEqual(nh.validate_challenge_manifest(manifest), [])
+
     def test_semantic_task_requires_answer_and_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = nh.generate_challenge_files(
@@ -26,6 +43,17 @@ class ChallengeSuiteTests(unittest.TestCase):
             ]})
             score = nh.score_response(manifest, response)
             self.assertEqual((score["hits"], score["total"]), (2, 2))
+            short_ids = json.dumps({"answers": [
+                {
+                    "key": item["key"],
+                    "answer": item["answer"],
+                    "evidence": [record.removeprefix("RECORD ") for record in item["evidence"]],
+                }
+                for item in manifest["expected"]
+            ]})
+            short_id_score = nh.score_response(manifest, short_ids)
+            self.assertEqual(short_id_score["hits"], 0)
+            self.assertEqual(short_id_score["substantive_hits"], 2)
             self.assertEqual(nh.score_response(manifest, "{}") ["hits"], 0)
             crossed = json.dumps({"answers": [
                 {
@@ -41,6 +69,65 @@ class ChallengeSuiteTests(unittest.TestCase):
             ]})
             self.assertEqual(nh.score_response(manifest, crossed)["hits"], 0)
 
+    def test_semantic_targets_are_paired_across_context_lengths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifests = [
+                nh.generate_challenge_files(
+                    Path(directory) / f"semantic-{tokens}.txt", "semantic", tokens,
+                    [0.05, 0.25, 0.5, 0.75, 0.95], 17, 4.0, "semantic archive",
+                )
+                for tokens in (2_000, 3_000)
+            ]
+            paired_fields = [
+                (item["key"], item["answer"], item["evidence"], item["query_signature"])
+                for item in manifests[0]["expected"]
+            ]
+            self.assertEqual(paired_fields, [
+                (item["key"], item["answer"], item["evidence"], item["query_signature"])
+                for item in manifests[1]["expected"]
+            ])
+            filler_by_segment = []
+            for manifest in manifests:
+                segments = {}
+                for block in Path(manifest["artifact"]).read_text().split("\n\n"):
+                    if not block.startswith("HAY "):
+                        continue
+                    segment = int(block.split()[1].split("-")[0])
+                    segments.setdefault(segment, []).append(block)
+                filler_by_segment.append(segments)
+            self.assertTrue(set(range(5)).issubset(filler_by_segment[0]))
+            self.assertTrue(set(filler_by_segment[0]).issubset(range(6)))
+            for segment, shorter in filler_by_segment[0].items():
+                self.assertEqual(shorter, filler_by_segment[1][segment][:len(shorter)])
+
+    def test_reasoning_targets_are_paired_across_context_lengths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for task in ("chain", "revision", "code"):
+                manifests = [
+                    nh.generate_challenge_files(
+                        Path(directory) / f"{task}-{tokens}.txt", task, tokens,
+                        [0.05, 0.25, 0.5, 0.75, 0.95], 19, 4.0, f"{task} archive",
+                    )
+                    for tokens in (2_000, 3_000)
+                ]
+                paired_fields = lambda manifest: [
+                    (item["key"], item["answer"], item["evidence"])
+                    for item in manifest["expected"]
+                ]
+                self.assertEqual(paired_fields(manifests[0]), paired_fields(manifests[1]), task)
+                filler_by_segment = []
+                for manifest in manifests:
+                    segments = {}
+                    for block in Path(manifest["artifact"]).read_text().split("\n\n"):
+                        if not block.startswith("HAY "):
+                            continue
+                        segment = int(block.split()[1].split("-")[0])
+                        segments.setdefault(segment, []).append(block)
+                    filler_by_segment.append(segments)
+                self.assertTrue(set(range(5)).issubset(filler_by_segment[0]), task)
+                for segment, shorter in filler_by_segment[0].items():
+                    self.assertEqual(shorter, filler_by_segment[1][segment][:len(shorter)], task)
+
     def test_chain_task_requires_final_value_and_every_hop(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = nh.generate_challenge_files(
@@ -49,6 +136,8 @@ class ChallengeSuiteTests(unittest.TestCase):
             )
             item = manifest["expected"][0]
             self.assertEqual(len(item["evidence"]), 5)
+            self.assertIn(f'"key":"{item["key"]}"', manifest["question"])
+            self.assertIn("record IDs only", manifest["question"])
             response = json.dumps({"answers": [{
                 "key": item["key"], "answer": item["answer"],
                 "evidence": item["evidence"],
@@ -56,6 +145,26 @@ class ChallengeSuiteTests(unittest.TestCase):
             self.assertEqual(nh.score_response(manifest, response)["hits"], 1)
             response_without_hop = response.replace(item["evidence"][2], "MISSING")
             self.assertEqual(nh.score_response(manifest, response_without_hop)["hits"], 0)
+            verbose_evidence = json.dumps({"answers": [{
+                "key": item["key"], "answer": item["answer"],
+                "evidence": [f"{record_id} | verified linkage\nrecord text" for record_id in item["evidence"]],
+            }]})
+            verbose_score = nh.score_response(manifest, verbose_evidence)
+            self.assertEqual(verbose_score["hits"], 0)
+            self.assertEqual(verbose_score["substantive_hits"], 1)
+
+            response_path = Path(directory) / "response.json"
+            response_path.write_text(verbose_evidence)
+            result_path = Path(directory) / "chain.result.json"
+            result_path.write_text(json.dumps({
+                "runner": "codex-cli", "task_type": "chain",
+                "manifest": manifest["artifact"].replace(".txt", ".manifest.json"),
+                "response": str(response_path), "score": {"hits": 0, "substantive_hits": 0, "total": 1},
+                "rows": [{"score": 0, "substantive_score": 0}],
+            }))
+            rescored = nh.rescore_result_file(result_path)
+            self.assertEqual(rescored["score"]["substantive_hits"], 1)
+            self.assertEqual(rescored["rows"][0]["substantive_score"], 1)
 
     def test_revision_task_resolves_revocations_in_effective_order(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -65,6 +174,7 @@ class ChallengeSuiteTests(unittest.TestCase):
             )
             item = manifest["expected"][0]
             self.assertEqual(len(item["evidence"]), 5)
+            self.assertIn("record IDs only", manifest["question"])
             response = json.dumps({"answers": [{
                 "key": item["key"], "answer": item["answer"],
                 "evidence": item["evidence"],
@@ -77,6 +187,13 @@ class ChallengeSuiteTests(unittest.TestCase):
             self.assertEqual(wrong_key_score["hits"], 0)
             self.assertEqual(wrong_key_score["substantive_hits"], 1)
 
+            broken = dict(manifest)
+            broken["question"] = manifest["question"].replace(item["key"], "POLICY")
+            self.assertTrue(any(
+                "exact response key" in error
+                for error in nh.validate_challenge_manifest(broken)
+            ))
+
     def test_code_task_scores_workspace_with_hidden_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = nh.generate_challenge_files(
@@ -88,6 +205,102 @@ class ChallengeSuiteTests(unittest.TestCase):
             self.assertFalse(nh.score_code_workspace(workspace, manifest)["passed"])
             (workspace / "allocator.py").write_text(manifest["reference_solution"])
             self.assertTrue(nh.score_code_workspace(workspace, manifest)["passed"])
+
+    def test_visualization_separates_task_accuracy_from_protocol_accuracy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "revision.result.json"
+            result.write_text(json.dumps({
+                "runner": "codex-cli",
+                "reasoning_effort": "low",
+                "task_type": "revision",
+                "rows": [
+                    {
+                        "model_id": "codex-cli:fake", "context_length": 2_000,
+                        "target_depth_percent": 50, "actual_input_tokens": 2_100,
+                        "score": strict, "substantive_score": 1, "valid": True,
+                    }
+                    for strict in (1, 0, 0)
+                ],
+            }))
+            substantive = Path(directory) / "substantive.html"
+            nh.command_visualize(argparse.Namespace(
+                inputs=[str(result)], output=str(substantive), metric="substantive",
+            ))
+            substantive_html = substantive.read_text()
+            self.assertIn("Substantive task accuracy", substantive_html)
+            self.assertIn("3/3", substantive_html)
+            self.assertIn("95% CI", substantive_html)
+
+            strict = Path(directory) / "strict.html"
+            nh.command_visualize(argparse.Namespace(
+                inputs=[str(result)], output=str(strict), metric="strict",
+            ))
+            self.assertIn("1/3", strict.read_text())
+
+    def test_wave_schedule_is_complete_deterministic_and_randomized(self):
+        config = {
+            "context_lengths": [2_000, 3_000],
+            "tasks": ["semantic", "chain"],
+            "seeds": [1, 2, 3],
+            "repetitions": 2,
+            "schedule_seed": 99,
+        }
+        first = nh.build_wave_jobs(config)
+        second = nh.build_wave_jobs(config)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 24)
+        self.assertEqual(len({
+            (job["target_tokens"], job["task"], job["seed"], job["repetition"])
+            for job in first
+        }), 24)
+        self.assertNotEqual(first, sorted(first, key=lambda job: (
+            job["target_tokens"], job["task"], job["seed"], job["repetition"],
+        )))
+
+        calibrated = nh.build_wave_jobs({
+            "context_lengths": [200_000], "tasks": ["semantic", "code"],
+            "seeds": [1], "repetitions": 1, "schedule_seed": 1,
+            "artifact_targets": {
+                "semantic": {"200000": 174_000},
+                "code": {"200000": 166_000},
+            },
+        })
+        self.assertEqual({
+            (job["task"], job["artifact_tokens"]) for job in calibrated
+        }, {("semantic", 174_000), ("code", 166_000)})
+
+    def test_cli_event_errors_are_preserved(self):
+        events = nh.parse_cli_events(
+            '{"type":"thread.started","thread_id":"test-thread"}\n'
+            '{"type":"turn.failed","error":{"message":"server busy"}}\n'
+            '{"type":"error","message":"connection closed"}\n'
+        )
+        self.assertEqual(events["errors"], ["server busy", "connection closed"])
+
+    def test_wave_dry_run_persists_a_resumable_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "wave.json"
+            output = Path(directory) / "runs"
+            config_path.write_text(json.dumps({
+                "name": "test-wave",
+                "context_lengths": [2_000],
+                "tasks": ["semantic", "revision"],
+                "seeds": [1, 2],
+                "depths": [0.05, 0.25, 0.5, 0.75, 0.95],
+                "repetitions": 1,
+                "schedule_seed": 7,
+            }))
+            exit_code = nh.command_run_wave(argparse.Namespace(
+                config=str(config_path), output=str(output), dry_run=True,
+                model=None, effort=None, codex="codex", timeout=None,
+                chunk_chars=None, compact_limit=None,
+            ))
+            self.assertEqual(exit_code, 0)
+            status = json.loads((output / "wave-status.json").read_text())
+            self.assertEqual(status["state"], "planned")
+            self.assertEqual(status["counts"], {"pending": 4})
+            self.assertEqual(len(status["jobs"]), 4)
+            self.assertTrue((output / "wave-events.jsonl").exists())
 
 
 if __name__ == "__main__":

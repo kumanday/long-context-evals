@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import html
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -89,6 +91,21 @@ def hay_record(rng: random.Random, number: int, topic: str) -> str:
     samples = rng.randint(7, 96)
     return (
         f"RECORD {number:06d} | {topic}\n"
+        f"In {year}, {rng.choice(PEOPLE)} led the {rng.choice(PROJECTS)} near "
+        f"{rng.choice(PLACES)} and {rng.choice(METHODS)}. The team documented "
+        f"{samples} observations; {rng.choice(FINDINGS)}. The follow-up decision was to "
+        f"{rng.choice(FOLLOW_UPS)}. This record is synthetic and has no external meaning.\n\n"
+    )
+
+
+def paired_hay_record(seed: int, segment: int, slot: int, topic: str) -> str:
+    """Create filler whose segment prefix is identical across context lengths."""
+    digest = hashlib.sha256(f"hay:{seed}:{segment}:{slot}".encode()).digest()
+    rng = random.Random(int.from_bytes(digest[:8], "big"))
+    year = rng.randint(1987, 2042)
+    samples = rng.randint(7, 96)
+    return (
+        f"HAY {segment:02d}-{slot:06d} | {topic}\n"
         f"In {year}, {rng.choice(PEOPLE)} led the {rng.choice(PROJECTS)} near "
         f"{rng.choice(PLACES)} and {rng.choice(METHODS)}. The team documented "
         f"{samples} observations; {rng.choice(FINDINGS)}. The follow-up decision was to "
@@ -231,7 +248,15 @@ def generate_challenge_files(
     if target_tokens < 1_000 or chars_per_token <= 0:
         raise ValueError("invalid target size")
 
-    rng = random.Random(seed)
+    cases = [
+        (place, method, project)
+        for place in SEMANTIC_PLACES
+        for method in SEMANTIC_METHODS
+        for project in SEMANTIC_PROJECTS
+    ]
+    random.Random(f"semantic-cases:{seed}").shuffle(cases)
+    if len(depths) > len(cases):
+        raise ValueError(f"semantic supports at most {len(cases)} unique depths")
     target_chars = round(target_tokens * chars_per_token)
     parts = [
         "SYNTHETIC LONG-CONTEXT CHALLENGE\n"
@@ -239,30 +264,29 @@ def generate_challenge_files(
         "Every record is fictional. Similar records are deliberate hard negatives.\n\n"
     ]
     length = len(parts[0])
-    number = 1
     expected = []
     questions = []
     for index, depth in enumerate(depths):
+        slot = 1
         while length < round(target_chars * depth):
-            text = hay_record(rng, number, topic)
+            text = paired_hay_record(seed, index, slot, topic)
             parts.append(text)
             length += len(text)
-            number += 1
+            slot += 1
 
-        place, place_clue = SEMANTIC_PLACES[index % len(SEMANTIC_PLACES)]
-        method, method_clue = SEMANTIC_METHODS[(index + 1) % len(SEMANTIC_METHODS)]
-        project, project_clue = SEMANTIC_PROJECTS[(index + 2) % len(SEMANTIC_PROJECTS)]
+        (place, place_clue), (method, method_clue), (project, project_clue) = cases[index]
         answer = PEOPLE[(seed + index) % len(PEOPLE)]
         other = PEOPLE[(seed + index + 1) % len(PEOPLE)]
-        record_id = f"RECORD {number:06d}"
+        record_id = f"RECORD SEM-{seed:08X}-{index:02d}"
         key = f"SEM-{hashlib.sha256(f'{seed}:{index}'.encode()).hexdigest()[:10].upper()}"
         block = (
-            f"DISTRACTOR {number}.A | {topic}\n"
-            f"At {place}, {other} led the {project} and {SEMANTIC_METHODS[index % len(SEMANTIC_METHODS)][0]}.\n\n"
+            f"DISTRACTOR SEM-{seed:08X}-{index:02d}-A | {topic}\n"
+            f"At {place}, {other} led the {project} and "
+            f"{SEMANTIC_METHODS[(SEMANTIC_METHODS.index((method, method_clue)) + 1) % len(SEMANTIC_METHODS)][0]}.\n\n"
             f"{record_id} | {topic} current finding\n"
             f"At {place}, {answer} led the {project} and {method}. This entry is authoritative.\n\n"
-            f"DISTRACTOR {number}.B | {topic}\n"
-            f"At {SEMANTIC_PLACES[(index + 1) % len(SEMANTIC_PLACES)][0]}, {other} led the "
+            f"DISTRACTOR SEM-{seed:08X}-{index:02d}-B | {topic}\n"
+            f"At {SEMANTIC_PLACES[(SEMANTIC_PLACES.index((place, place_clue)) + 1) % len(SEMANTIC_PLACES)][0]}, {other} led the "
             f"{project} and {method}.\n\n"
         )
         offset = length + block.index(record_id)
@@ -271,17 +295,21 @@ def generate_challenge_files(
         expected.append({
             "key": key, "answer": answer, "evidence": [record_id],
             "target_depth": depth, "char_offset": offset,
+            "query_signature": {
+                "place": place, "method": method, "project": project,
+            },
         })
         questions.append(
-            f"- {key}: Who led the {project_clue} in {place_clue} where the team {method_clue}?"
+            f"- {key}: According to the authoritative current finding, who led the "
+            f"{project_clue} in {place_clue} where the team {method_clue}?"
         )
-        number += 1
 
+    slot = 1
     while length < target_chars:
-        text = hay_record(rng, number, topic)
+        text = paired_hay_record(seed, len(depths), slot, topic)
         parts.append(text)
         length += len(text)
-        number += 1
+        slot += 1
 
     context = "".join(parts)
     for item in expected:
@@ -289,6 +317,7 @@ def generate_challenge_files(
     question = (
         "Use only the preceding archive. Return JSON only as "
         '{"answers":[{"key":"...","answer":"...","evidence":["RECORD 000000"]}]}. '
+        "Use record IDs only in evidence; do not include record text. "
         "The clues deliberately paraphrase the source wording.\n\n" + "\n".join(questions)
     )
     prompt = f"<CONTEXT>\n{context}</CONTEXT>\n\n<QUESTIONS>\n{question}\n</QUESTIONS>\n"
@@ -308,6 +337,7 @@ def generate_challenge_files(
         "artifact": str(artifact), "prompt": str(prompt_path),
         "question": question, "expected": expected, "allow_tools": False,
     }
+    require_valid_challenge(manifest)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -322,7 +352,6 @@ def generate_chain_challenge(
 ) -> dict:
     if len(depths) < 2 or target_tokens < 1_000 or chars_per_token <= 0:
         raise ValueError("chain requires at least two depths and a valid target size")
-    rng = random.Random(seed)
     target_chars = round(target_tokens * chars_per_token)
     digest = hashlib.sha256(f"chain:{seed}".encode()).hexdigest().upper()
     nodes = [f"NODE-{digest[index * 8:(index + 1) * 8]}" for index in range(len(depths))]
@@ -333,37 +362,39 @@ def generate_chain_challenge(
         f"Topic: {topic}\nOnly entries marked verified belong to the requested chain.\n\n"
     ]
     length = len(parts[0])
-    number = 1
     evidence = []
     offsets = []
     for index, depth in enumerate(depths):
+        slot = 1
         while length < round(target_chars * depth):
-            text = hay_record(rng, number, topic)
+            text = paired_hay_record(seed, index, slot, topic)
             parts.append(text)
             length += len(text)
-            number += 1
-        record_id = f"RECORD {number:06d}"
+            slot += 1
+        record_id = f"RECORD CHAIN-{seed:08X}-{index:02d}"
         distractor = f"NODE-{digest[index * 8:index * 8 + 6]}ZZ"
         block = (
-            f"DISTRACTOR {number}.A | unverified linkage\n{distractor} resolves to VALUE-REJECTED.\n\n"
+            f"DISTRACTOR CHAIN-{seed:08X}-{index:02d} | unverified linkage\n"
+            f"{distractor} resolves to VALUE-REJECTED.\n\n"
             f"{record_id} | verified linkage\n{nodes[index]} resolves to {values[index]}.\n\n"
         )
         offsets.append(length + block.index(record_id))
         evidence.append(record_id)
         parts.append(block)
         length += len(block)
-        number += 1
+    slot = 1
     while length < target_chars:
-        text = hay_record(rng, number, topic)
+        text = paired_hay_record(seed, len(depths), slot, topic)
         parts.append(text)
         length += len(text)
-        number += 1
+        slot += 1
     context = "".join(parts)
     question = (
         f"Starting from {nodes[0]}, follow only verified linkages until reaching the final VALUE. "
         "Return JSON only as "
-        '{"answers":[{"key":"START_NODE","answer":"FINAL_VALUE","evidence":["RECORD ..."]}]}. '
-        "List every linkage record in traversal order."
+        f'{{"answers":[{{"key":"{nodes[0]}","answer":"FINAL_VALUE","evidence":["RECORD ..."]}}]}}. '
+        "List every linkage record in traversal order. Use record IDs only in evidence; "
+        "do not include record text."
     )
     expected = [{
         "key": nodes[0], "answer": final_value, "evidence": evidence,
@@ -386,6 +417,7 @@ def generate_chain_challenge(
         "artifact": str(artifact), "prompt": str(prompt_path),
         "question": question, "expected": expected, "allow_tools": False,
     }
+    require_valid_challenge(manifest)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -400,7 +432,6 @@ def generate_revision_challenge(
 ) -> dict:
     if len(depths) != 5 or target_tokens < 1_000 or chars_per_token <= 0:
         raise ValueError("revision requires exactly five depths and a valid target size")
-    rng = random.Random(seed)
     digest = hashlib.sha256(f"revision:{seed}".encode()).hexdigest().upper()
     policy = f"POLICY-{digest[:10]}"
     values = [f"STATUS-{digest[10:20]}", f"STATUS-{digest[20:30]}", f"STATUS-{digest[30:40]}"]
@@ -418,39 +449,41 @@ def generate_revision_challenge(
         f"Topic: {topic}\nApply revisions by effective number, not document position.\n\n"
     ]
     length = len(parts[0])
-    number = 1
     records_by_revision = {}
     offsets = []
-    for depth, (revision, action, value) in zip(depths, revisions):
+    for index, (depth, (revision, action, value)) in enumerate(zip(depths, revisions)):
+        slot = 1
         while length < round(target_chars * depth):
-            text = hay_record(rng, number, topic)
+            text = paired_hay_record(seed, index, slot, topic)
             parts.append(text)
             length += len(text)
-            number += 1
-        record_id = f"RECORD {number:06d}"
+            slot += 1
+        record_id = f"RECORD REV-{seed:08X}-{revision:03d}"
         block = (
             f"{record_id} | authoritative revision\n"
             f"Policy {policy}; effective revision {revision}; action {action}; operand {value}.\n\n"
-            f"DISTRACTOR {number}.A | draft only\nPolicy {policy}; revision {revision}; "
+            f"DISTRACTOR REV-{seed:08X}-{revision:03d} | draft only\n"
+            f"Policy {policy}; revision {revision}; "
             f"proposed status STATUS-IGNORED.\n\n"
         )
         records_by_revision[revision] = record_id
         offsets.append(length + block.index(record_id))
         parts.append(block)
         length += len(block)
-        number += 1
+    slot = 1
     while length < target_chars:
-        text = hay_record(rng, number, topic)
+        text = paired_hay_record(seed, len(depths), slot, topic)
         parts.append(text)
         length += len(text)
-        number += 1
+        slot += 1
     context = "".join(parts)
     evidence = [records_by_revision[number] for number in (10, 20, 30, 40, 50)]
     question = (
         f"For {policy}, process authoritative revisions by effective number. A REVOKE removes the "
         "referenced SET revision. What status remains active? Return JSON only as "
         f'{{"answers":[{{"key":"{policy}","answer":"STATUS","evidence":["RECORD ..."]}}]}}. '
-        "List all five authoritative records in effective order."
+        "List all five authoritative records in effective order. Use record IDs only in evidence; "
+        "do not include record text."
     )
     expected = [{
         "key": policy, "answer": values[0], "evidence": evidence,
@@ -473,6 +506,7 @@ def generate_revision_challenge(
         "artifact": str(artifact), "prompt": str(prompt_path),
         "question": question, "expected": expected, "allow_tools": False,
     }
+    require_valid_challenge(manifest)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -542,35 +576,34 @@ def generate_code_challenge(
         "Reject negative totals, negative weights, and a positive total with all-zero weights; empty weights return [].",
         f"SUPERSEDED DRAFT: use {wrong_order} remainders and {wrong_tie} indices. This draft must be ignored.",
     ]
-    rng = random.Random(seed)
     target_chars = round(target_tokens * chars_per_token)
     parts = [
         "SYNTHETIC ENGINEERING SPECIFICATION ARCHIVE\n"
         f"Topic: {topic}\nOnly records marked AUTHORITATIVE define current behavior.\n\n"
     ]
     length = len(parts[0])
-    number = 1
     evidence = []
     offsets = []
     for index, (depth, directive) in enumerate(zip(depths, directives)):
+        slot = 1
         while length < round(target_chars * depth):
-            text = hay_record(rng, number, topic)
+            text = paired_hay_record(seed, index, slot, topic)
             parts.append(text)
             length += len(text)
-            number += 1
-        record_id = f"RECORD {number:06d}"
+            slot += 1
+        record_id = f"RECORD SPEC-{seed:08X}-{index:02d}"
         authority = "SUPERSEDED" if index == 4 else "AUTHORITATIVE"
         block = f"{record_id} | {authority} allocator specification\n{directive}\n\n"
         offsets.append(length + block.index(record_id))
         evidence.append(record_id)
         parts.append(block)
         length += len(block)
-        number += 1
+    slot = 1
     while length < target_chars:
-        text = hay_record(rng, number, topic)
+        text = paired_hay_record(seed, len(depths), slot, topic)
         parts.append(text)
         length += len(text)
-        number += 1
+        slot += 1
     context = "".join(parts)
     question = (
         "Repair allocator.py to implement the current AUTHORITATIVE specification from the preceding archive. "
@@ -616,6 +649,7 @@ for args in [(-1, [1]), (2, [-1, 2]), (2, [0, 0])]:
         "workspace_files": {"allocator.py": buggy},
         "hidden_tests": hidden_tests, "reference_solution": reference,
     }
+    require_valid_challenge(manifest)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -646,6 +680,75 @@ def load_manifest(path: Path) -> dict:
     return manifest
 
 
+def validate_challenge_manifest(manifest: dict) -> list[str]:
+    """Return deterministic generator-contract violations for a challenge manifest."""
+    errors = []
+    expected = manifest.get("expected", [])
+    keys = [item.get("key") for item in expected]
+    if len(keys) != len(set(keys)):
+        errors.append("expected response keys are not unique")
+    context = Path(manifest["artifact"]).read_text(encoding="utf-8")
+    for item in expected:
+        for evidence in item.get("evidence", []):
+            count = context.count(f"{evidence} |")
+            if count != 1:
+                errors.append(f"{item.get('key', 'unknown')} evidence {evidence} occurs {count} times")
+    if manifest.get("task_type") == "revision" and expected:
+        exact_key = expected[0]["key"]
+        if f'"key":"{exact_key}"' not in manifest.get("question", ""):
+            errors.append("revision prompt does not show the exact response key")
+    if manifest.get("task_type") != "semantic":
+        return errors
+    questions = [
+        line.split(": ", 1)[1]
+        for line in manifest.get("question", "").splitlines()
+        if line.startswith("- ") and ": " in line
+    ]
+    if len(questions) != len(set(questions)):
+        errors.append("semantic questions are not unique")
+    authoritative = []
+    pattern = re.compile(
+        r"(?m)^(?P<record>RECORD [^|\n]+) \| [^\n]* current finding\n"
+        r"At (?P<place>.*?), (?P<answer>.*?) led the (?P<project>.*?) and "
+        r"(?P<method>.*?)\. This entry is authoritative\.$"
+    )
+    for match in pattern.finditer(context):
+        authoritative.append(match.groupdict())
+    for item in expected:
+        signature = item.get("query_signature")
+        if not signature:
+            errors.append(f"{item.get('key', 'unknown')} is missing a query signature")
+            continue
+        matches = [
+            record for record in authoritative
+            if all(record[field] == signature[field] for field in ("place", "method", "project"))
+        ]
+        if len(matches) != 1:
+            errors.append(f"{item['key']} has {len(matches)} authoritative matches")
+            continue
+        if matches[0]["answer"] != item["answer"] or [matches[0]["record"]] != item["evidence"]:
+            errors.append(f"{item['key']} oracle answer does not match the manifest")
+    return errors
+
+
+def require_valid_challenge(manifest: dict) -> None:
+    errors = validate_challenge_manifest(manifest)
+    if errors:
+        raise ValueError(f"invalid {manifest.get('task_type', 'unknown')} challenge: " + "; ".join(errors))
+
+
+def substantive_evidence_matches(expected: list[str], actual) -> bool:
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        return False
+    def canonical(value: str) -> str:
+        first_line = value.strip().splitlines()[0]
+        return first_line.split(" |", 1)[0].removeprefix("RECORD ").strip()
+    return all(
+        isinstance(got, str) and canonical(got) == canonical(record_id)
+        for record_id, got in zip(expected, actual)
+    )
+
+
 def score_response(manifest: dict, response: str) -> dict:
     if manifest.get("format") == "long-context-challenge.v2":
         try:
@@ -658,7 +761,8 @@ def score_response(manifest: dict, response: str) -> dict:
             candidates = [answer for answer in answers if answer.get("key") == item["key"]]
             evidence_present = any(answer.get("evidence") == item["evidence"] for answer in candidates)
             substantive = any(
-                answer.get("answer") == item["answer"] and answer.get("evidence") == item["evidence"]
+                answer.get("answer") == item["answer"]
+                and substantive_evidence_matches(item["evidence"], answer.get("evidence"))
                 for answer in answers
             )
             retrieved = any(
@@ -809,7 +913,10 @@ def run_process(command: list[str], prompt: str, cwd: str, timeout: int) -> subp
 
 
 def parse_cli_events(stdout: str) -> dict:
-    parsed = {"thread_id": None, "usage": {}, "tool_events": 0, "compaction_events": 0}
+    parsed = {
+        "thread_id": None, "usage": {}, "tool_events": 0,
+        "compaction_events": 0, "errors": [],
+    }
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -817,6 +924,11 @@ def parse_cli_events(stdout: str) -> dict:
             continue
         if event.get("type") == "thread.started":
             parsed["thread_id"] = event.get("thread_id")
+        if event.get("type") in {"error", "turn.failed"}:
+            error = event.get("error")
+            message = event.get("message") or (error.get("message") if isinstance(error, dict) else error)
+            if message:
+                parsed["errors"].append(str(message))
         item_type = str(event.get("item", {}).get("type", "")).lower()
         if event.get("type") == "item.completed" and any(
             marker in item_type for marker in ("tool", "command", "web_search", "file_search")
@@ -855,6 +967,9 @@ def rollout_metrics(thread_id: str) -> dict:
 def command_run_cli(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest).resolve()
     manifest = load_manifest(manifest_path)
+    evaluation_context_target = manifest.get(
+        "evaluation_context_target_tokens", manifest["target_tokens_estimate"]
+    )
     task_type = manifest.get("task_type", "literal")
     allow_tools = bool(manifest.get("allow_tools"))
     artifact = Path(manifest["artifact"]).read_text(encoding="utf-8")
@@ -912,9 +1027,12 @@ def command_run_cli(args: argparse.Namespace) -> int:
                     "kind": "load", "index": index, "reply": reply,
                     "usage": events["usage"], "tool_events": events["tool_events"],
                     "compaction_events": events["compaction_events"],
+                    "returncode": process.returncode, "errors": events["errors"],
+                    "stderr_tail": process.stderr[-4_000:],
                 })
                 if process.returncode or not thread_id:
-                    raise RuntimeError(process.stderr.strip() or f"loader turn {index} failed")
+                    detail = "; ".join(events["errors"]) or process.stderr.strip()
+                    raise RuntimeError(detail or f"loader turn {index} failed")
 
             command = [
                 args.codex, "exec", "resume", *common, "--all",
@@ -926,9 +1044,12 @@ def command_run_cli(args: argparse.Namespace) -> int:
                 "kind": "question", "usage": events["usage"],
                 "tool_events": events["tool_events"],
                 "compaction_events": events["compaction_events"],
+                "returncode": process.returncode, "errors": events["errors"],
+                "stderr_tail": process.stderr[-4_000:],
             })
             if process.returncode:
-                raise RuntimeError(process.stderr.strip() or "retrieval turn failed")
+                detail = "; ".join(events["errors"]) or process.stderr.strip()
+                raise RuntimeError(detail or "retrieval turn failed")
             if task_type == "code":
                 code_test = score_code_workspace(Path(cwd), manifest)
                 patched_source = (Path(cwd) / "allocator.py").read_text(encoding="utf-8")
@@ -973,7 +1094,7 @@ def command_run_cli(args: argparse.Namespace) -> int:
         ),
         "reasoning_effort": args.effort,
         "task_type": task_type,
-        "context_length": manifest["target_tokens_estimate"],
+        "context_length": evaluation_context_target,
         "actual_input_tokens": actual_input_tokens,
         "target_depth_percent": row["target_depth"] * 100,
         "actual_depth_percent": row["actual_char_depth"] * 100,
@@ -989,7 +1110,8 @@ def command_run_cli(args: argparse.Namespace) -> int:
         "requested_context_window": args.context_window,
         "manifest": str(manifest_path), "thread_id": thread_id,
         "rollout": metrics["rollout"], "context_load_method": "codex exec resume",
-        "context_chunks": len(chunks), "target_context_tokens": manifest["target_tokens_estimate"],
+        "context_chunks": len(chunks), "target_context_tokens": evaluation_context_target,
+        "artifact_target_tokens": manifest["target_tokens_estimate"],
         "actual_input_tokens": actual_input_tokens, "model_context_window": metrics["context_window"],
         "elapsed_seconds": elapsed, "status": "completed" if failure is None else "error",
         "pure_context_run": valid, "tool_events": tool_events,
@@ -1023,6 +1145,18 @@ def heat_color(value: float) -> str:
     return f"rgb{rgb}"
 
 
+def wilson_interval(hits: int, total: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    if total <= 0:
+        raise ValueError("Wilson interval requires a positive sample size")
+    proportion = hits / total
+    denominator = 1 + z * z / total
+    center = (proportion + z * z / (2 * total)) / denominator
+    half_width = z * math.sqrt(
+        proportion * (1 - proportion) / total + z * z / (4 * total * total)
+    ) / denominator
+    return center - half_width, center + half_width
+
+
 def result_files(inputs: list[str]) -> list[Path]:
     files = []
     for raw in inputs:
@@ -1031,7 +1165,259 @@ def result_files(inputs: list[str]) -> list[Path]:
     return sorted(set(file.resolve() for file in files if file.is_file()))
 
 
+def build_wave_jobs(config: dict) -> list[dict]:
+    lengths = [int(value) for value in config.get("context_lengths", [])]
+    tasks = list(config.get("tasks", []))
+    seeds = [int(value) for value in config.get("seeds", [])]
+    repetitions = int(config.get("repetitions", 1))
+    if not lengths or not tasks or not seeds or repetitions < 1:
+        raise ValueError("wave requires context_lengths, tasks, seeds, and positive repetitions")
+    unknown = set(tasks) - {"semantic", "chain", "revision", "code"}
+    if unknown:
+        raise ValueError(f"unsupported wave tasks: {', '.join(sorted(unknown))}")
+    jobs = []
+    artifact_targets = config.get("artifact_targets", {})
+    for target_tokens in lengths:
+        for task in tasks:
+            artifact_tokens = int(
+                artifact_targets.get(task, {}).get(str(target_tokens), target_tokens)
+            )
+            if artifact_tokens < 1_000:
+                raise ValueError(f"artifact target for {task} at {target_tokens} is below 1000")
+            for seed in seeds:
+                for repetition in range(1, repetitions + 1):
+                    identity = f"{target_tokens}:{artifact_tokens}:{task}:{seed}:{repetition}"
+                    jobs.append({
+                        "job_id": hashlib.sha256(identity.encode()).hexdigest()[:12],
+                        "target_tokens": target_tokens,
+                        "artifact_tokens": artifact_tokens,
+                        "task": task,
+                        "seed": seed,
+                        "repetition": repetition,
+                    })
+    expected = config.get("expected_sessions")
+    if expected is not None and int(expected) != len(jobs):
+        raise ValueError(f"expected_sessions={expected} but schedule contains {len(jobs)} jobs")
+    random.Random(int(config.get("schedule_seed", 0))).shuffle(jobs)
+    return jobs
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write_json_atomic(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False,
+    ) as handle:
+        json.dump(value, handle, indent=2)
+        handle.write("\n")
+        temporary = Path(handle.name)
+    os.replace(temporary, path)
+
+
+def append_wave_event(path: Path, event: str, **fields) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"ts": utc_now(), "event": event, **fields}
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def wave_counts(jobs: list[dict]) -> dict:
+    counts = {}
+    for job in jobs:
+        state = job.get("state", "pending")
+        counts[state] = counts.get(state, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def cli_result_path(manifest_path: Path, model: str, effort: str) -> Path:
+    base = manifest_path.name.removesuffix(".manifest.json")
+    model_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", model)
+    return manifest_path.parent / f"{base}.cli.{model_slug}.{effort}.result.json"
+
+
+def rescore_result_file(path: Path) -> dict:
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if result.get("runner") != "codex-cli" or result.get("task_type") == "code":
+        return result
+    manifest = load_manifest(Path(result["manifest"]))
+    response = Path(result["response"]).read_text(encoding="utf-8")
+    score = score_response(manifest, response)
+    if len(result.get("rows", [])) != len(score["needles"]):
+        raise ValueError(f"row count does not match rescored items in {path}")
+    for row, needle in zip(result["rows"], score["needles"]):
+        row["score"] = int(needle["retrieved"])
+        row["substantive_score"] = int(needle.get("substantive", needle["retrieved"]))
+    result["score"] = score
+    result["rescored_at"] = utc_now()
+    write_json_atomic(path, result)
+    return result
+
+
+def command_rescore(args: argparse.Namespace) -> int:
+    files = result_files(args.inputs)
+    rescored = 0
+    for path in files:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        if result.get("runner") == "codex-cli" and result.get("task_type") != "code":
+            rescore_result_file(path)
+            rescored += 1
+    print(f"rescored={rescored} result_files={len(files)}")
+    return 0
+
+
+def classify_wave_result(path: Path) -> tuple[str, dict]:
+    result = json.loads(path.read_text(encoding="utf-8"))
+    score = result.get("score", {})
+    details = {
+        "actual_input_tokens": result.get("actual_input_tokens"),
+        "model_context_window": result.get("model_context_window"),
+        "compaction_events": result.get("compaction_events"),
+        "strict_hits": score.get("hits"),
+        "substantive_hits": score.get("substantive_hits", score.get("hits")),
+        "total": score.get("total"),
+    }
+    if result.get("error") or not result.get("pure_context_run"):
+        return "error", details
+    if details["substantive_hits"] == details["total"]:
+        return "passed", details
+    return "miss", details
+
+
+def command_run_wave(args: argparse.Namespace) -> int:
+    config_path = Path(args.config).resolve()
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    jobs = build_wave_jobs(config)
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    status_path = output / "wave-status.json"
+    events_path = output / "wave-events.jsonl"
+    expected_ids = [job["job_id"] for job in jobs]
+    if status_path.exists():
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+        if [job["job_id"] for job in status.get("jobs", [])] != expected_ids:
+            raise ValueError("existing wave status does not match the configured schedule")
+        refreshed = 0
+        for job in status["jobs"]:
+            if not job.get("result"):
+                continue
+            saved_result = output / job["result"]
+            if not saved_result.exists():
+                raise ValueError(f"wave status references missing result {job['result']}")
+            state, details = classify_wave_result(saved_result)
+            if job.get("state") != state or any(job.get(key) != value for key, value in details.items()):
+                job.update({"state": state, **details})
+                refreshed += 1
+        status["counts"] = wave_counts(status["jobs"])
+        status["updated_at"] = utc_now()
+        write_json_atomic(status_path, status)
+        append_wave_event(events_path, "wave-resumed", counts=wave_counts(status["jobs"]))
+        if refreshed:
+            append_wave_event(events_path, "wave-results-refreshed", refreshed=refreshed)
+    else:
+        status = {
+            "format": "long-context-wave-status.v1",
+            "name": config.get("name", config_path.stem),
+            "config": str(config_path),
+            "state": "planned" if args.dry_run else "running",
+            "created_at": utc_now(),
+            "updated_at": utc_now(),
+            "jobs": [{**job, "state": "pending"} for job in jobs],
+        }
+        status["counts"] = wave_counts(status["jobs"])
+        write_json_atomic(status_path, status)
+        append_wave_event(
+            events_path, "wave-planned", total_jobs=len(jobs),
+            schedule_seed=int(config.get("schedule_seed", 0)), dry_run=bool(args.dry_run),
+        )
+    if args.dry_run:
+        status["state"] = "planned"
+        status["updated_at"] = utc_now()
+        status["counts"] = wave_counts(status["jobs"])
+        write_json_atomic(status_path, status)
+        print(f"wave planned: {len(status['jobs'])} jobs; status={status_path}")
+        return 0
+
+    model = args.model or config.get("model", "gpt-5.6-sol")
+    effort = args.effort or config.get("reasoning_effort", "low")
+    timeout = args.timeout or int(config.get("timeout", 300))
+    chunk_chars = args.chunk_chars or int(config.get("chunk_chars", 500_000))
+    compact_limit = args.compact_limit or int(config.get("compact_limit", 990_000))
+    depths = [float(value) for value in config.get("depths", [0.05, 0.25, 0.5, 0.75, 0.95])]
+    chars_per_token = float(config.get("chars_per_token", 4.72))
+    status["state"] = "running"
+    status["updated_at"] = utc_now()
+    write_json_atomic(status_path, status)
+    try:
+        for index, job in enumerate(status["jobs"], 1):
+            if job.get("state") != "pending":
+                continue
+            base = (
+                f"{job['task']}-{job['target_tokens']}-s{job['seed']}"
+                f"-r{job['repetition']}"
+            )
+            artifact = output / f"{base}.txt"
+            manifest = generate_challenge_files(
+                artifact, job["task"], job["artifact_tokens"], depths, job["seed"],
+                chars_per_token, f"{job['task']} paired replication archive",
+            )
+            manifest_path, _ = companion_paths(artifact)
+            manifest["evaluation_context_target_tokens"] = job["target_tokens"]
+            manifest["artifact_target_tokens"] = job["artifact_tokens"]
+            write_json_atomic(manifest_path, manifest)
+            result_path = cli_result_path(manifest_path, model, effort)
+            append_wave_event(
+                events_path, "job-dispatched", job_id=job["job_id"],
+                position=index, total_jobs=len(status["jobs"]), task=job["task"],
+                target_tokens=job["target_tokens"], artifact_tokens=job["artifact_tokens"], seed=job["seed"],
+                repetition=job["repetition"], existing_result=result_path.exists(),
+            )
+            if not result_path.exists():
+                command_run_cli(argparse.Namespace(
+                    manifest=str(manifest_path), model=model, effort=effort,
+                    codex=args.codex, timeout=timeout, chunk_chars=chunk_chars,
+                    compact_limit=compact_limit, ignore_user_config=False,
+                    context_window=None,
+                ))
+            if not result_path.exists():
+                raise RuntimeError(f"Codex run did not create {result_path.name}")
+            state, details = classify_wave_result(result_path)
+            job.update({
+                "state": state, "result": result_path.name,
+                "completed_at": utc_now(), **details,
+            })
+            status["counts"] = wave_counts(status["jobs"])
+            status["updated_at"] = utc_now()
+            write_json_atomic(status_path, status)
+            append_wave_event(
+                events_path, "job-finished", job_id=job["job_id"], state=state,
+                actual_input_tokens=details["actual_input_tokens"],
+                compaction_events=details["compaction_events"],
+                strict_hits=details["strict_hits"],
+                substantive_hits=details["substantive_hits"], total=details["total"],
+            )
+    except KeyboardInterrupt:
+        status["state"] = "interrupted"
+        status["updated_at"] = utc_now()
+        status["counts"] = wave_counts(status["jobs"])
+        write_json_atomic(status_path, status)
+        append_wave_event(events_path, "wave-interrupted", counts=status["counts"])
+        return 130
+    status["state"] = "completed"
+    status["updated_at"] = utc_now()
+    status["counts"] = wave_counts(status["jobs"])
+    write_json_atomic(status_path, status)
+    append_wave_event(events_path, "wave-completed", counts=status["counts"])
+    print(f"wave completed: {status['counts']}; status={status_path}")
+    return 0 if not status["counts"].get("error") else 2
+
+
 def command_visualize(args: argparse.Namespace) -> int:
+    metric = getattr(args, "metric", "substantive")
+    score_field = "substantive_score" if metric == "substantive" else "score"
+    metric_label = "Substantive task accuracy" if metric == "substantive" else "Strict protocol accuracy"
     rows = []
     for path in result_files(args.inputs):
         result = json.loads(path.read_text(encoding="utf-8"))
@@ -1069,16 +1455,19 @@ def command_visualize(args: argparse.Namespace) -> int:
                 samples = cells.get((length, depth), [])
                 valid = [sample for sample in samples if sample.get("valid", False)]
                 if valid:
-                    value = sum(sample["score"] for sample in valid) / len(valid)
+                    hits = sum(sample.get(score_field, sample["score"]) for sample in valid)
+                    value = hits / len(valid)
+                    low, high = wilson_interval(hits, len(valid))
                     actuals = [sample.get("actual_input_tokens") for sample in valid if sample.get("actual_input_tokens")]
                     detail = (
-                        f"{sum(sample['score'] for sample in valid)}/{len(valid)} passed; "
+                        f"{hits}/{len(valid)} passed ({value:.0%}); "
+                        f"95% CI {low:.0%}-{high:.0%}; "
                         f"actual input {min(actuals):,}-{max(actuals):,} tokens" if actuals
-                        else f"{sum(sample['score'] for sample in valid)}/{len(valid)} passed"
+                        else f"{hits}/{len(valid)} passed ({value:.0%}); 95% CI {low:.0%}-{high:.0%}"
                     )
                     values.append(
                         f'<td style="background:{heat_color(value)}" title="{html.escape(detail)}">'
-                        f"{value:.0%}</td>"
+                        f'<span class=rate>{value:.0%}</span><small>{hits}/{len(valid)}</small></td>'
                     )
                 elif samples:
                     statuses = ", ".join(sorted({str(sample.get("status", "invalid")) for sample in samples}))
@@ -1099,7 +1488,7 @@ def command_visualize(args: argparse.Namespace) -> int:
             f"<section><h2 id={section_id}>{html.escape(task_label)}"
             f"<small>{html.escape(model)} · {html.escape(effort)} effort</small></h2>"
             f"<div class=scroll><table aria-labelledby={section_id}>"
-            f"<caption class=sr-only>{html.escape(task_label)} strict accuracy by context length and depth</caption>"
+            f"<caption class=sr-only>{html.escape(task_label)} {metric_label.lower()} by context length and depth</caption>"
             f"<thead><tr><th scope=col>Depth</th>{header}</tr></thead>"
             f"<tbody>{''.join(body)}</tbody></table></div></section>"
         )
@@ -1118,11 +1507,12 @@ def command_visualize(args: argparse.Namespace) -> int:
         "table{width:100%;min-width:720px;table-layout:fixed;border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-nums}"
         "th,td{padding:6px 5px;text-align:center;border-radius:4px;font-size:12px;line-height:1.1}"
         "th{background:#20282b}thead th{font-size:11px}tbody th{width:68px}td{color:#101416;font-weight:700}"
+        "td small{display:block;font-size:9px;font-weight:600;opacity:.72;margin-top:1px}"
         ".missing{background:#394246;color:#aebbb6}.invalid{background:#f0496e;color:#101416}"
         "footer{margin-top:10px}a{color:#76dfbe}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}"
         "@media(max-width:760px){body{padding:12px}h1{font-size:20px}main{gap:16px}h2{align-items:flex-start;flex-direction:column;gap:1px}th,td{padding:6px 4px}}"
         "</style><body><header><h1>Codex long-context screening</h1>"
-        "<p>Strict accuracy by requested context length and needle depth. All cells represent valid, "
+        f"<p>{metric_label} by requested context length and needle depth. All cells represent valid, "
         "uncompacted, tool-policy-compliant runs. Hover for actual input-token counts.</p></header><main>"
         + "".join(sections)
         + "</main><footer><p>Visualization structure inspired by Greg Kamradt’s "
@@ -1166,7 +1556,7 @@ def command_self_test(_: argparse.Namespace) -> int:
         )
         assert events == {
             "thread_id": "test-thread", "usage": {"input_tokens": 123},
-            "tool_events": 1, "compaction_events": 0,
+            "tool_events": 1, "compaction_events": 0, "errors": [],
         }
     print("self-test: PASS")
     return 0
@@ -1222,9 +1612,30 @@ def parser() -> argparse.ArgumentParser:
     run_cli.add_argument("--context-window", type=int)
     run_cli.set_defaults(handler=command_run_cli)
 
+    run_wave = commands.add_parser(
+        "run-wave", help="run or resume a deterministically shuffled Codex CLI evaluation wave"
+    )
+    run_wave.add_argument("config", help="wave JSON configuration")
+    run_wave.add_argument("--output", required=True, help="directory for artifacts, results, and status")
+    run_wave.add_argument("--dry-run", action="store_true", help="write the schedule without running Codex")
+    run_wave.add_argument("--model")
+    run_wave.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
+    run_wave.add_argument("--codex", default="codex")
+    run_wave.add_argument("--timeout", type=int)
+    run_wave.add_argument("--chunk-chars", type=int)
+    run_wave.add_argument("--compact-limit", type=int)
+    run_wave.set_defaults(handler=command_run_wave)
+
+    rescore = commands.add_parser(
+        "rescore", help="recompute strict and substantive scores for saved Codex CLI results"
+    )
+    rescore.add_argument("inputs", nargs="+", help="result JSON files or directories")
+    rescore.set_defaults(handler=command_rescore)
+
     visualize = commands.add_parser("visualize", help="build an HTML length-by-depth heatmap from results")
     visualize.add_argument("inputs", nargs="+", help="result JSON files or directories")
     visualize.add_argument("--output", required=True, help="HTML output path")
+    visualize.add_argument("--metric", choices=("substantive", "strict"), default="substantive")
     visualize.set_defaults(handler=command_visualize)
 
     self_test = commands.add_parser("self-test", help="run local generation/scoring checks without a model")

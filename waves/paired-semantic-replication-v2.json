@@ -1,0 +1,20 @@
+{
+  "format": "long-context-wave.v2",
+  "name": "paired-semantic-replication-v2",
+  "model": "gpt-5.6-sol",
+  "reasoning_effort": "low",
+  "context_lengths": [200000, 260000, 272000, 300000, 450000, 700000, 899000],
+  "artifact_targets": {
+    "semantic": {"200000": 174000, "260000": 235000, "272000": 247000, "300000": 276000, "450000": 429000, "700000": 685000, "899000": 888000}
+  },
+  "tasks": ["semantic"],
+  "seeds": [105, 106, 107, 108, 109, 110, 111, 112, 113],
+  "repetitions": 1,
+  "depths": [0.05, 0.25, 0.5, 0.75, 0.95],
+  "chars_per_token": 4.72,
+  "chunk_chars": 500000,
+  "compact_limit": 990000,
+  "timeout": 300,
+  "schedule_seed": 2026081806,
+  "expected_sessions": 63
+}

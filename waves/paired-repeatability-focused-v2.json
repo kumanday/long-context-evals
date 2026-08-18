@@ -1,0 +1,21 @@
+{
+  "format": "long-context-wave.v2",
+  "name": "paired-repeatability-focused-v2",
+  "model": "gpt-5.6-sol",
+  "reasoning_effort": "low",
+  "context_lengths": [272000, 899000],
+  "artifact_targets": {
+    "semantic": {"272000": 247000, "899000": 888000},
+    "revision": {"272000": 248000, "899000": 888000}
+  },
+  "tasks": ["semantic", "revision"],
+  "seeds": [114],
+  "repetitions": 5,
+  "depths": [0.05, 0.25, 0.5, 0.75, 0.95],
+  "chars_per_token": 4.72,
+  "chunk_chars": 500000,
+  "compact_limit": 990000,
+  "timeout": 300,
+  "schedule_seed": 2026081807,
+  "expected_sessions": 20
+}

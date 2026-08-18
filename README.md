@@ -1,19 +1,21 @@
 # Long-context evals for Codex
 
-This repository contains the reproducible code, aggregate data, and visualizations behind an 84-session evaluation of GPT-5.6 Sol in genuine persisted Codex CLI sessions from roughly 222K to 910K actual input tokens.
+This repository contains the reproducible code, aggregate data, and visualizations for validity-first long-context evaluations of GPT-5.6 Sol in genuine persisted Codex CLI sessions.
 
-The headline result: all 84 sessions completed without compaction or execution failure. Substantive accuracy was 164/168 (97.6%), with no observed quality discontinuity at 272K. The four substantive errors were semantic hard-negative mistakes at 95% context depth.
+The corrected v2 primary wave used ten paired scenarios at each of seven calibrated active-context targets from 200K to 899K. All 70 sessions completed without compaction or execution failure, and substantive semantic accuracy was 350/350. A separate 20-session repeatability wave was 60/60 substantively correct while exact evidence formatting and latency varied.
+
+The original v1 `164/168` claim is withdrawn because an audit found ambiguous semantic items, a misleading revision prompt example, evidence-format scoring errors, and uncalibrated context columns. See [the invalidation note](results/V1_INVALIDATION.md).
 
 - View the [repo-native screening results](RESULTS.md).
 - Read the [full report](REPORT.md).
-- Open the [interactive screening heatmap](docs/screening-heatmap.html) locally in a browser.
+- Open the [substantive heatmap](docs/screening-heatmap.html) or [strict protocol heatmap](docs/protocol-heatmap.html) locally in a browser.
 - Inspect the [aggregate screening data](results/summary.json) and [catalog comparison](results/catalog-comparison.json).
 
 The `/docs` folder also contains a GitHub Pages entry point. After this branch is merged, repository administrators can [publish it from the `main` branch's `/docs` folder](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## What is included
 
-`needle_haystack.py` uses Python's standard library to generate deterministic archives, load them through `codex exec` and `codex exec resume`, score responses, inspect persisted rollout metrics, and build an HTML length-by-depth heatmap. It supports literal retrieval, semantic hard negatives, five-hop chains, revision tracking, and code repair with hidden tests.
+`needle_haystack.py` uses Python's standard library to generate deterministic paired archives, reject ambiguous artifacts, load them through `codex exec` and `codex exec resume`, separate task accuracy from protocol compliance, persist resumable randomized waves, inspect rollout metrics, and build uncertainty-aware HTML heatmaps. It supports literal retrieval, semantic hard negatives, five-hop chains, revision tracking, and code repair with hidden tests.
 
 The repository intentionally excludes raw rollout files, session IDs, authentication data, generated model catalogs, and the 334 MB synthetic archive corpus. Those artifacts contain machine-local paths or version-coupled Codex data and are unnecessary to reproduce the experiment.
 
@@ -44,6 +46,16 @@ python3 needle_haystack.py visualize runs \
 ```
 
 Requested token counts size the synthetic artifact. The authoritative measurement is `actual_input_tokens` recorded from the persisted Codex rollout. A result is valid only if the run completes, reports zero compactions, and follows the task's tool policy.
+
+Run or resume a predefined randomized wave:
+
+```bash
+python3 needle_haystack.py run-wave \
+  waves/paired-semantic-replication-v2.json \
+  --output runs/paired-semantic-replication-v2
+```
+
+The runner never silently retries failures. It writes an atomic `wave-status.json` and a decision log to `wave-events.jsonl` after every job.
 
 ## Scope
 

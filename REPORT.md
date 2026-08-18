@@ -1,78 +1,53 @@
-# Beyond 272K: testing GPT-5.6 Sol through 900K tokens in Codex CLI
+# Beyond 272K: a validity-corrected Codex long-context evaluation
 
 **Publication date:** August 18, 2026<br>
-**Experiment dates:** August 16–18, 2026<br>
+**Model:** GPT-5.6 Sol, low reasoning effort<br>
+**System under test:** genuine persisted Codex CLI sessions<br>
 **Code and aggregate data:** [github.com/kumanday/long-context-evals](https://github.com/kumanday/long-context-evals)
+
+## Revision notice
+
+This report supersedes the original v1 screening report and withdraws its `164/168` substantive-accuracy claim.
+
+An audit prompted by suspicious heatmap variance found that the evaluator—not the model—created the four reported semantic failures. The 5% and 95% questions had identical clue signatures but expected different answers from two records both marked authoritative. The audit also found that revision and evidence-format differences were being presented as task failures, and that requested artifact sizes were being compared as though they were actual active-context sizes.
+
+The corrected v2 evaluation was regenerated and rerun from scratch. It adds artifact oracles, paired scenarios and filler, task-specific active-context calibration, distinct substantive and protocol metrics, randomized schedules, resumable status, Wilson intervals, and same-artifact repetition.
 
 ## Executive summary
 
-OpenAI documents GPT-5.6 Sol with a 1,050,000-token context window. The same model page says requests above 272K input tokens receive higher pricing. Those are separate facts: 1.05M is the advertised model window, while 272K is a pricing breakpoint in the current public documentation—not a published quality limit.
+The v2 primary evaluation used ten paired semantic scenarios at each of seven calibrated active-context targets: 200K, 260K, 272K, 300K, 450K, 700K, and 899K. Each session contained five unique semantic questions at 5%, 25%, 50%, 75%, and 95% depth.
 
-Codex introduced another layer. Our remotely refreshed local model catalog advertised a 272,000-token default context, an 872,000-token maximum, and a 95% effective-context factor. A `model_context_window = 1_050_000` line in `config.toml` was therefore insufficient on its own. A separate local model catalog with both `context_window` and `max_context_window` set to 1,050,000 made Codex report 997,500 usable tokens, which is 95% of the advertised window.
+- Sessions: **70/70 valid and uncompacted**
+- Substantive task accuracy: **350/350**
+- Every length-by-depth cell: **10/10**
+- Wilson 95% interval for each `10/10` cell: **72.2–100%**
+- Exact protocol compliance: **195/350**
+- Actual active input: **200,216–899,082 tokens**
 
-We then tested the configured client through genuine persisted Codex CLI sessions. The main screening wave comprised 84 independent sessions: seven requested context lengths, four task families, and three deterministic seeds, all using GPT-5.6 Sol at low reasoning effort. Actual final-turn input ranged from 222,041 to 909,575 tokens.
+The same semantic and revision artifacts were also repeated five times at 272K and 899K:
 
-The result was 164/168 substantive task items correct (97.6%). Every session completed, every session was uncompacted, and every run followed its tool policy. Five-hop reasoning and hidden-test code repair were perfect across all lengths. The four substantive failures were semantic hard-negative errors at 95% context depth. At the 272K target row, substantive accuracy was 24/24; at the 899K target row, it was also 24/24.
+- Sessions: **20/20 valid and uncompacted**
+- Substantive task accuracy: **60/60**
+- Strictly formatted sessions: **14/20**
+- Latency range: **44.4–226.2 seconds**, despite identical inputs within each cell
 
-This is evidence against treating 272K as a general quality boundary for this model and harness. It is not evidence that every workload is equally reliable near one million tokens. The suite used one model, one reasoning effort, three seeds, and four synthetic task templates. It also found a concrete end-of-context weakness and a substantial latency increase.
+These results provide stronger evidence against a large semantic-retrieval quality cliff at 272K in this harness. They do not establish perfect general long-context performance. Ten successes imply a wide 72.2–100% per-cell confidence interval, and the tasks remain synthetic.
 
-## 1. The question we tested
+The evaluation also found a real operational boundary. Uncalibrated 899K code artifacts produced roughly 917K–921K active input and repeatedly exhausted the remaining context during agentic tool use. Task-specific calibration reduced the artifact to 879K, producing about 902K active input and allowing an independent 899K code case to pass. A same-seed calibrated intervention later timed out during loading, so the operational result remains a headroom and latency warning, not a clean same-seed causal experiment.
 
-The project began with a practical discrepancy:
+## 1. Configuration and client limits
 
-1. OpenAI's [model catalog](https://developers.openai.com/api/docs/models) advertised 1.05M context for GPT-5.6 Sol, Terra, and Luna.
-2. Codex initially reported only 258,400 usable tokens, even when `config.toml` requested 1,050,000.
-3. The effective model catalog contained lower `context_window` and `max_context_window` values.
+OpenAI documents GPT-5.6 Sol with a 1,050,000-token context window and 128,000 maximum output tokens. Its model page treats 272K as a pricing breakpoint: requests above 272K input are priced at higher multipliers. The current public documentation does not describe 272K as a quality ceiling.
 
-That produced two separate research questions:
+The local Codex model catalog introduced a separate client constraint. During this work, the remotely refreshed entry advertised:
 
-- **Client question:** Which Codex configuration layer actually controls the usable context window?
-- **Model-behavior question:** Once Codex genuinely carries more than 272K tokens without compaction, does retrieval or reasoning quality show a discontinuity around 272K?
+| Field | Value |
+|---|---:|
+| Default `context_window` | 272,000 |
+| `max_context_window` | 872,000 |
+| `effective_context_window_percent` | 95% |
 
-This report covers Codex CLI and its persisted session mechanism. It does not present direct API tests. That distinction matters because the objective was to evaluate the product path whose context meter, catalog, compaction behavior, and persisted rollouts users actually encounter in Codex.
-
-## 2. Configuration and the catalog ceiling
-
-### 2.1 Three limits were involved
-
-The effective window was controlled by three related values:
-
-- The model's advertised service capacity.
-- The selected Codex model catalog entry.
-- Codex's automatic compaction threshold.
-
-The [GPT-5.6 Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol) lists a 1,050,000-token context window and 128,000 maximum output tokens. It also states that prompts above 272K input tokens are priced at 2× input and 1.5× output for the full request.
-
-The [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference) documents all three client settings used here:
-
-- `model_context_window`: context tokens available to the active model.
-- `model_auto_compact_token_limit`: the threshold that triggers automatic history compaction.
-- `model_catalog_json`: a path to a JSON model catalog loaded at startup.
-
-The catalog entries also carried `effective_context_window_percent = 95`. Therefore:
-
-```text
-1,050,000 × 0.95 = 997,500 usable tokens
-  872,000 × 0.95 = 828,400 usable tokens
-  272,000 × 0.95 = 258,400 usable tokens
-```
-
-### 2.2 Observed catalog state
-
-On the publication date, the relevant local diagnostics showed:
-
-| Catalog source | `context_window` | `max_context_window` | Effective percent | Implied usable window |
-|---|---:|---:|---:|---:|
-| Remotely refreshed cache | 272,000 | 872,000 | 95% | 258,400 default; 828,400 at the cached maximum |
-| Local evaluation override | 1,050,000 | 1,050,000 | 95% | 997,500 |
-
-All three GPT-5.6 entries—Sol, Terra, and Luna—had the same window fields in these two catalog snapshots. Only Sol was used for the quality screening.
-
-For comparison, `codex debug models --bundled` in standalone Codex CLI 0.144.3 showed 372,000 for both bundled fields. That value was not the window reported by the no-user-config execution. In other words, `--ignore-user-config` should not be described as “force the bundled catalog”: it removes the user's configuration, but the execution can still use refreshed model metadata. The public runner uses the more accurate label `no-user-config`.
-
-### 2.3 Working configuration
-
-The interactive configuration was:
+That produced 258,400 usable tokens by default and 828,400 at the cached maximum. A separate local evaluation catalog set both context fields to 1,050,000 for GPT-5.6 Sol, Terra, and Luna. With the same 95% effective factor, Codex reported 997,500 usable tokens.
 
 ```toml
 model = "gpt-5.6-sol"
@@ -81,307 +56,271 @@ model_auto_compact_token_limit = 900_000
 model_catalog_json = "/absolute/path/to/models-1m.json"
 ```
 
-The evaluation runner explicitly raised the compaction threshold to 990,000 for each `codex exec` turn so the experiment could approach the 997,500-token effective window. That override was specific to the benchmark. A 900,000 threshold left more safety margin for ordinary interactive work.
+The harness raised the compaction threshold to 990,000 for evaluation turns. Every quality result in v2 records the runtime-reported model window, actual input, compaction count, and tool-policy validity. Configuration files alone are not accepted as evidence that a larger window took effect.
 
-The catalog was generated from the target CLI's bundled catalog, then only the two context fields were changed for the three GPT-5.6 slugs:
+## 2. Why v1 was invalid
 
-```bash
-codex debug models --bundled \
-  | jq '(.models[]
-      | select(.slug | test("^gpt-5\\.6-(sol|terra|luna)$"))
-      | .context_window) = 1050000
-    | (.models[]
-      | select(.slug | test("^gpt-5\\.6-(sol|terra|luna)$"))
-      | .max_context_window) = 1050000' \
-  > "$PWD/models-1m.json"
-```
+### 2.1 The semantic generator produced contradictory items
 
-The generated file is intentionally not committed. Model catalog schemas are client-version-dependent and include more than context limits, so a catalog should be regenerated from the exact Codex binary that will consume it. A local override also does not grant service access by itself; effective behavior must be verified in a fresh session.
-
-### 2.4 Evidence that both client and service behavior changed
-
-Before the full wave, four literal-retrieval probes isolated the configuration ceiling:
-
-| Configuration | Target | Reported usable window | Final reported active input | Compactions | Valid long-context run? |
-|---|---:|---:|---:|---:|---|
-| No user config; remote default | 400K | 258,400 | 177,274 | 2 | No |
-| No user config; scalar window 872K | 700K | 828,400 | 739,423 | 0 | Yes |
-| No user config; scalar window 872K | 800K | 828,400 | 83,146 after compaction | 2 | No |
-| Custom 1.05M catalog | 899K | 997,500 | 901,875 | 0 | Yes |
-
-The 700K run completed with 739,423 active input tokens and no compaction, so the service path accepted substantially more than 272K without the custom catalog once the client was allowed to use the remotely advertised 872K maximum. The compacted 800K probe shows that the 828,400 effective client ceiling still mattered. The uncompacted 899K run shows that the service accepted the larger request when the local catalog advertised the full 1.05M model window.
-
-Literal answers recovered after compaction were not counted as valid long-context evidence. Once compaction occurs, the model no longer has the original full history, regardless of whether a summary happens to preserve the requested facts.
-
-## 3. Experimental method
-
-### 3.1 Genuine persisted Codex sessions
-
-The harness uses the workflow documented in [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode): `codex exec` starts a persisted session, JSONL output exposes the session identifier and token usage, and `codex exec resume <SESSION_ID>` continues the same session.
-
-For each independent run, the harness:
-
-1. Deterministically generated a coherent synthetic archive and private answer manifest.
-2. Split the archive on paragraph boundaries into chunks no larger than 500,000 characters.
-3. Sent the first chunk through `codex exec` and every later chunk through `codex exec resume` in the same session.
-4. Required an exact `LOADED n/N` acknowledgement during loading.
-5. Sent the retrieval, reasoning, or repair task only after the archive was loaded.
-6. Parsed Codex's JSONL events and persisted rollout to record actual input usage, reported model window, compaction events, tool events, duration, and output.
-7. Scored the final response against the hidden manifest or hidden Python tests.
-
-The archive was therefore model-visible conversation history carried through Codex's normal persistence mechanism. It was not searched externally or injected into a synthetic scorer. Semantic, chain, and revision tasks prohibited tools throughout. Code tasks prohibited tools during loading and allowed normal workspace inspection and editing only on the final repair turn.
-
-### 3.2 Validity rules
-
-A run contributed to quality results only when all of the following held:
-
-- The final Codex turn completed successfully.
-- The persisted rollout reported zero compactions.
-- Loading turns used no tools.
-- The final turn followed the task-specific tool policy.
-- Codex reported actual input and context-window token counts.
-- Evidence requirements or hidden tests were satisfied by the scorer.
-
-Timeouts, context rejection, malformed output, compaction, forbidden tool use, missing evidence, and wrong answers remained distinct outcomes. None of the 84 screening sessions fell into an invalid category.
-
-Requested context length was a generation target based on 4.72 characters per token. It was not treated as the authoritative measurement. Final-turn `actual_input_tokens` from Codex included the generated archive plus conversation and harness overhead, so observed inputs could be higher or slightly lower than the requested artifact size.
-
-### 3.3 Task families
-
-The original needle-in-a-haystack method popularized a useful two-dimensional view: vary both context length and needle position. Greg Kamradt's [Needle In A Haystack](https://github.com/gkamradt/needle-in-a-haystack) and its [visualization notebook](https://github.com/gkamradt/needle-in-a-haystack/blob/main/viz/CreateVizFromLLMTesting.ipynb) informed that structure. This suite kept the length-by-depth grid but made the tasks harder and added Codex-specific validity checks.
-
-| Task | Construction | Passing contract |
-|---|---|---|
-| Semantic hard negatives | Five authoritative facts at 5%, 25%, 50%, 75%, and 95%, each surrounded by near-duplicate records; questions paraphrased the source | Exact person plus the authoritative record for all queried clues |
-| Five-hop chain | Five verified links distributed across the same five depths, with unverified near-match links | Final value plus every verified record in traversal order |
-| Revision tracking | Five out-of-document-order SET and REVOKE records distributed across context | Final active status plus all five authoritative records in effective order |
-| Code repair | Four authoritative allocator requirements plus a superseded rule, distributed across context; the workspace began with the superseded implementation | Patched `allocator.py` passed hidden deterministic tests |
-
-Semantic sessions produced five separately scored items. Each chain, revision, and code session produced one. Across 21 sessions per task family, the wave therefore contained 168 scored items: 105 semantic, 21 chain, 21 revision, and 21 code.
-
-### 3.4 Matrix and environment
+V1 used four semantic place/method/project combinations for five depths. Modular indexing caused the first and fifth questions to be identical. For example, one seed asked twice:
 
 ```text
-Requested lengths: 200K, 260K, 272K, 300K, 450K, 700K, 899K
-Tasks:             semantic, chain, revision, code
-Seeds:             1, 2, 3
-Sessions:          7 × 4 × 3 = 84
-Model:             gpt-5.6-sol
-Reasoning effort:  low
-Effective window:  997,500
-Compaction limit:  990,000
+Who led the waterway records initiative in the town named for a crossing
+toward the north where the team questioned the people caring for the site?
 ```
 
-The screening used standalone `codex-cli 0.144.3` on macOS. The Codex desktop bundle present during verification was `0.148.0-alpha.9`. The harness used Python 3.14.3 and only the standard library; `jq` was used for catalog inspection and transformation, not scoring.
+The 5% record and 95% record supplied different people, and both said they were authoritative. The `SEM-*` labels appeared only beside the questions, not in the archive. Therefore the model had no rule that uniquely mapped the two labels to the two records.
 
-## 4. Results
+Every reported semantic “failure” selected the other matching authoritative record. Those cells measured how Codex resolved an underspecified pair, not whether it retrieved a unique fact.
 
-### 4.1 Overall validity and accuracy
+### 2.2 Revision failures were prompt-format failures
 
-- Sessions completed: **84/84**
-- Valid uncompacted sessions: **84/84**
-- Compacted sessions: **0**
-- Execution failures: **0**
-- Strict accuracy: **157/168 (93.5%)**
-- Substantive accuracy: **164/168 (97.6%)**
-- Largest final-turn input: **909,575 tokens**
+The v1 revision prompt displayed this example:
 
-Strict scoring required the exact response key, answer, and evidence structure. Substantive scoring required the correct answer and complete evidence even when a response used the schema placeholder `POLICY` instead of copying the generated policy identifier into the key field. The distinction affected revision responses only.
+```json
+{"answers":[{"key":"POLICY","answer":"STATUS","evidence":["RECORD ..."]}]}
+```
 
-### 4.2 Accuracy by task
+Seven responses copied `POLICY` while returning the correct generated status and all five correct records in order. Substantive revision accuracy was already 21/21; the irregular 67%/100%/33% strict heatmap was not a reasoning pattern.
 
-| Task | Strict | Substantive | Interpretation |
-|---|---:|---:|---|
-| Semantic | 101/105 (96.2%) | 101/105 (96.2%) | Four genuine wrong-record selections |
-| Five-hop chain | 21/21 (100%) | 21/21 (100%) | Every final value and complete path correct |
-| Revision | 14/21 (66.7%) | 21/21 (100%) | Seven exact-key protocol failures; status and full audit trail correct |
-| Code repair | 21/21 (100%) | 21/21 (100%) | Every patched file passed hidden tests |
-| **Total** | **157/168 (93.5%)** | **164/168 (97.6%)** | All runs valid and uncompacted |
+### 2.3 Correct evidence was rejected for harmless formatting
 
-The revision discrepancy is a useful evaluation lesson. The original prompt showed a literal placeholder in its JSON example. Seven responses copied that placeholder into the key while returning the correct generated status and all five correct evidence records. The public generator now interpolates the required exact key into the example. Historical results remain reported under both contracts rather than silently rescored.
+Codex sometimes returned:
 
-### 4.3 Accuracy and latency by requested length
+- `SEM-00000066-01` instead of `RECORD SEM-00000066-01`, or
+- the correct record ID followed by the record text.
 
-Each length row contains 12 sessions and 24 scored items.
+V1 required the evidence list to equal the bare expected strings exactly, so correct answers and complete ordered evidence could score zero. V2 canonicalizes the optional `RECORD ` prefix and ignores record text after the ID for substantive scoring. Exact formatting remains available as a separate protocol metric.
 
-| Target | Actual final-turn input range | Strict | Substantive | Mean session time |
+### 2.4 Requested artifacts were not actual context sizes
+
+A requested 272K artifact produced roughly 292K–304K active input in v1. The supposed 260K/272K/300K boundary comparison therefore did not actually place all rows around 272K active context.
+
+V2 calibrates artifact size separately for each task. The 28-session calibration wave achieved:
+
+- Mean absolute target error: **770 tokens**
+- Maximum absolute target error: **3,270 tokens**
+- Valid sessions: **28/28**
+- Substantive items: **56/56**
+
+## 3. Corrected evaluation design
+
+### 3.1 Artifact validity oracle
+
+Before a semantic artifact can be saved, the harness now verifies:
+
+- every question has a unique place/method/project signature;
+- each signature has exactly one authoritative record;
+- the oracle answer and evidence match the manifest;
+- expected keys and evidence IDs are unique and appear exactly once;
+- revision prompts contain the exact generated response key.
+
+A static audit generated and checked 800 manifests across 100 seeds, four tasks, and two paired lengths. All passed.
+
+### 3.2 Paired scenarios and filler
+
+Within a seed, task facts, answers, controlled hard negatives, record IDs, and questions are identical across context lengths. Filler uses a deterministic `(seed, segment, slot)` identity. The shorter artifact's filler in each depth segment is an exact prefix of the longer artifact's filler.
+
+This common-random-numbers design removes the v1 confound where changing context length also changed the task instance and background composition unpredictably.
+
+### 3.3 Actual-context calibration
+
+Wave columns now represent desired active-context targets. Each task has an artifact-size table derived from the canary and verified by the calibration wave.
+
+For example:
+
+| Desired active input | Semantic artifact | Chain artifact | Revision artifact | Code artifact |
 |---:|---:|---:|---:|---:|
-| 200K | 222,041–229,086 | 23/24 | 24/24 | 40.6s |
-| 260K | 280,320–287,210 | 22/24 | 23/24 | 54.5s |
-| 272K | 291,776–300,598 | 23/24 | 24/24 | 46.1s |
-| 300K | 318,353–327,955 | 22/24 | 23/24 | 44.7s |
-| 450K | 463,427–475,208 | 22/24 | 23/24 | 63.8s |
-| 700K | 703,488–714,790 | 23/24 | 23/24 | 92.3s |
-| 899K | 892,049–909,575 | 22/24 | 24/24 | 116.4s |
+| 200K | 174K | 173K | 174K | 166K |
+| 272K | 247K | 246K | 248K | 239K |
+| 700K | 685K | 679K | 685K | 676K |
+| 899K | 888K | 881K | 888K | 879K |
 
-There was no monotonic quality decline with length and no discontinuity around 272K. The 899K row achieved perfect substantive accuracy. Latency, however, rose materially: mean session time was 40.6 seconds at the 200K target and 116.4 seconds at 899K. The data therefore challenge a 272K quality boundary, not a claim that shorter contexts are faster or cheaper.
+Every result retains both the artifact target and the actual input reported by Codex.
 
-### 4.4 Position effects
+### 3.4 Two accuracy metrics
 
-Semantic retrieval isolated depth because each session asked about five independent authoritative records.
+- **Substantive task accuracy:** correct answer and correct ordered evidence IDs after conservative record-ID normalization.
+- **Strict protocol accuracy:** exact key, answer, and evidence strings.
 
-| Semantic depth | Correct |
-|---:|---:|
-| 5% | 21/21 (100%) |
-| 25% | 21/21 (100%) |
-| 50% | 21/21 (100%) |
-| 75% | 21/21 (100%) |
-| 95% | 17/21 (81.0%) |
+Compaction, timeouts, context exhaustion, nonzero CLI exits, malformed output, forbidden tool use, and task errors remain distinct states. Operational failures never enter the task-accuracy denominator.
 
-All four substantive failures occurred at 95% depth. In each case, the response selected an earlier hard-negative record instead of the later authoritative near-match. The failure cells appeared at 260K, 300K, 450K, and 700K; all three 899K semantic sessions were fully correct. This pattern points to end-of-context semantic discrimination rather than a general post-272K collapse.
+### 3.5 Randomized, resumable execution
 
-The [repo-native results view](RESULTS.md) renders directly on GitHub. The [HTML heatmap](docs/screening-heatmap.html) provides compact color encoding and token-count tooltips, while [summary.json](results/summary.json) contains the machine-readable strict and substantive aggregates.
+Wave definitions commit the seed list, repetitions, context targets, calibration table, and schedule seed before execution. The runner shuffles the complete Cartesian schedule deterministically, writes an atomic `wave-status.json` after every job, and appends decision events to `wave-events.jsonl`.
 
-## 5. Findings
+Existing failures are never silently rerun. A repeated attempt requires a separately labeled repetition or wave.
 
-### 5.1 The Codex catalog was a real client-side constraint
+## 4. V2 experiments
 
-Setting `model_context_window` alone did not produce the requested 1.05M window when the effective catalog advertised a lower maximum. `codex debug models`, the refreshed cache, and fresh runtime token reports were all necessary to distinguish requested configuration from effective behavior.
+| Experiment | Sessions | Purpose |
+|---|---:|---|
+| Static generator audit | 800 manifests | Reject ambiguity and broken pairing without model calls |
+| Paired canary | 36 | Exercise all tasks at 200K, 272K, and uncalibrated 899K |
+| Task calibration | 28 | Map artifact sizes to seven actual-context targets |
+| Primary semantic replication | 63 | Nine new paired seeds across all seven targets |
+| Calibration semantic seed | 7 | Independent tenth seed for the primary semantic matrix |
+| Focused repeatability | 20 | Five identical repetitions for semantic and revision at 272K/899K |
+| Operational code probes | 3 uncalibrated + 2 calibrated | Characterize 899K code headroom and failure modes |
 
-The safe diagnostic sequence is:
+All model calls used genuine `codex exec` and `codex exec resume` sessions. Semantic, chain, and revision loading and final turns prohibited tools. Code tasks allowed workspace tools only during the final repair turn and were graded by hidden Python tests.
+
+## 5. Primary semantic results
+
+### 5.1 Length-by-depth matrix
+
+Every v2 primary cell was 10/10 substantively correct.
+
+| Depth | 200K | 260K | 272K | 300K | 450K | 700K | 899K |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 5% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| 25% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| 50% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| 75% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| 95% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+
+The Wilson 95% confidence interval for each cell is 72.2–100%. The lower bound is the important restraint: ten successes rule out a very poor success rate, but they do not precisely locate a rate near 100%.
+
+### 5.2 Actual inputs and latency
+
+| Target | Actual input range | Substantive | Median time | Time range |
+|---:|---:|---:|---:|---:|
+| 200K | 200,216–200,414 | 50/50 | 40.1s | 33.7–176.3s |
+| 260K | 260,438–260,622 | 50/50 | 49.5s | 43.7–125.5s |
+| 272K | 268,930–272,202 | 50/50 | 49.9s | 44.4–57.2s |
+| 300K | 299,985–300,307 | 50/50 | 51.7s | 42.9–62.6s |
+| 450K | 447,214–450,610 | 50/50 | 78.7s | 59.9–91.7s |
+| 700K | 699,840–700,459 | 50/50 | 107.3s | 98.4–334.4s |
+| 899K | 898,343–899,082 | 50/50 | 136.6s | 126.2–150.8s |
+
+The median rises with context, but latency is noisy. A 200K session took 176 seconds and a 700K session took 334 seconds, far outside their neighboring runs. Latency should therefore be summarized with distributions, not a single mean or a monotonic narrative.
+
+### 5.3 Protocol compliance
+
+Substantive accuracy was 350/350, but strict compliance was only 195/350:
+
+| Target | Strict | Substantive |
+|---:|---:|---:|
+| 200K | 15/50 | 50/50 |
+| 260K | 10/50 | 50/50 |
+| 272K | 35/50 | 50/50 |
+| 300K | 30/50 | 50/50 |
+| 450K | 45/50 | 50/50 |
+| 700K | 30/50 | 50/50 |
+| 899K | 30/50 | 50/50 |
+
+The non-monotonic strict pattern is precisely the suspicious variance that motivated v2. Inspection and same-artifact repetition show that it is evidence-prefix formatting, not retrieval quality.
+
+## 6. Same-artifact repeatability
+
+| Task | Target | Runs | Substantive | Strict runs | Time range |
+|---|---:|---:|---:|---:|---:|
+| Semantic | 272K | 5 | 25/25 | 2/5 | 50.9–70.4s |
+| Semantic | 899K | 5 | 25/25 | 4/5 | 124.1–180.5s |
+| Revision | 272K | 5 | 5/5 | 4/5 | 44.4–61.3s |
+| Revision | 899K | 5 | 5/5 | 4/5 | 137.7–226.2s |
+
+Identical inputs produced identical task answers in all 20 sessions. They did not produce identical record-ID formatting or latency. This directly separates inference-level presentation variance from task-level correctness.
+
+## 7. Operational findings near 900K
+
+Tool-free retrieval and agentic code repair do not consume the context window in the same way.
+
+The uncalibrated code artifact used 899K artifact tokens and produced roughly 917K–921K active input before the final repair work. For seed 103:
+
+- the canary final turn exited without a response;
+- two separately labeled repeats explicitly reported that Codex ran out of context-window room.
+
+The calibrated code artifact used 879K artifact tokens:
+
+- seed 104 produced 902,270 active input and passed hidden tests;
+- seed 103 later timed out during loading turn 7 after 300 seconds, so it did not reach a repair result.
+
+The evidence supports a practical headroom rule: do not size agentic tasks to the maximum active input that a tool-free lookup can tolerate. Reserve space for reasoning, tool calls, file diffs, and test output. The same-seed calibrated experiment is inconclusive because of its loading timeout.
+
+## 8. Interpretation
+
+The corrected evidence supports these narrow conclusions:
+
+1. Codex CLI preserved genuine persisted histories through approximately 899K active input without compaction for the semantic task.
+2. No large semantic-retrieval discontinuity appeared at 272K. Every tested length and depth cell was 10/10.
+3. The v1 apparent 95%-depth weakness was an evaluator ambiguity and must not be attributed to the model.
+4. Exact output formatting is substantially more variable than task correctness and should be reported separately.
+5. Latency varies widely even on identical or shorter inputs.
+6. Agentic code repair near the maximum window can fail from insufficient headroom even when tool-free tasks succeed.
+
+The results do not establish that GPT-5.6 Sol is universally reliable at one million tokens, that all reasoning tasks are invariant with length, or that 272K is never an efficient operating point. They challenge only the proposition that useful semantic retrieval has a quality ceiling at 272K in this Codex configuration.
+
+## 9. Limitations
+
+- One model and one reasoning effort were tested.
+- The primary statistical wave covers one semantic generator family.
+- Ten paired scenarios per cell still yield a wide confidence interval.
+- Synthetic archives are cleaner than repositories, logs, mixed media, and real conversations.
+- Model aliases and server behavior can drift over time.
+- Strict and substantive scoring are deterministic, but the substantive record-ID normalization is still a chosen rubric.
+- The 899K code-headroom intervention lacks a successful same-seed calibrated result because that run timed out during loading.
+- Cache state was observed but not experimentally controlled.
+
+OpenAI's evaluation guidance recommends task-specific datasets, typical and adversarial cases, automated scoring calibrated with human judgment, and continuous expansion of the eval set. V2 follows that direction, but human-curated and production-derived cases remain future work.
+
+## 10. Reproduction
+
+Run local tests and the static self-test:
 
 ```bash
-codex debug models \
-  | jq '.models[]
-      | select(.slug | test("^gpt-5\\.6-(sol|terra|luna)$"))
-      | {slug, context_window, max_context_window, effective_context_window_percent}'
-```
-
-Then verify the `model_context_window` reported by a new persisted session. Editing `models_cache.json` is not durable because that cache is refreshed. The documented `model_catalog_json` path provides a separate startup catalog.
-
-### 5.2 A server-side capability increase was necessary but not sufficient
-
-The valid 700K no-user-config run demonstrates that the service path had begun accepting requests well beyond the 272K default. The custom catalog was still required to move the client from the remote maximum's 828,400 effective tokens to 997,500. The most defensible conclusion is therefore “both”: service behavior supported the larger requests, while the local catalog still determined whether Codex preserved that history instead of compacting it.
-
-### 5.3 We found no evidence that 272K was a quality cliff
-
-The comparison immediately around the breakpoint was deliberately fine-grained: 260K, 272K, and 300K requested artifacts produced roughly 280K–328K actual inputs. Substantive results were 23/24, 24/24, and 23/24 respectively. The 272K row was not uniquely strong, and the 300K row did not collapse.
-
-The strongest evidence came from tasks that demanded more than literal lookup. Five distributed hops and hidden-test code repair remained perfect through roughly 902K and 910K actual input, respectively. Revision reasoning was substantively perfect at every length.
-
-### 5.4 The weakness was positional and semantic
-
-The only genuine errors combined two stressors: paraphrased clues among near-duplicates and an authoritative record at 95% depth. Literal retrieval, distributed chains, and code repair did not expose the same weakness. A follow-up should therefore add more semantic templates and many more seeds at the end of context rather than merely repeating easy exact-string needles.
-
-### 5.5 Protocol accuracy and task accuracy must be reported separately
-
-A single strict score would make revision tracking look like a 66.7% task. Inspection showed that the model had the correct status and full ordered evidence in every revision session; the failures were confined to the response key. Reporting both strict and substantive accuracy preserves the protocol issue without misclassifying it as reasoning failure.
-
-## 6. What this report does not establish
-
-The evidence has important limits:
-
-- Only GPT-5.6 Sol was screened; Terra and Luna were configured but not evaluated.
-- Only low reasoning effort was used.
-- Three seeds per cell are enough for screening, not precise confidence intervals.
-- Each task family uses one deterministic generator template.
-- Synthetic coherent archives are cleaner than real repositories, chats, logs, or mixed-media histories.
-- Persisted multi-turn loading may behave differently from a single monolithic request.
-- The code-repair task covers one allocator implementation and one hidden-test family.
-- No direct API cost or latency comparison was performed.
-- Model behavior and remote catalog entries can change after the publication date.
-
-The current public model documentation does not describe 272K as a quality ceiling. It describes 1.05M as the model window and 272K as the point above which pricing changes. This report evaluates observed quality around and beyond that breakpoint; it cannot validate or refute unpublished internal tuning claims.
-
-## 7. Reproduction
-
-### 7.1 Verify the harness locally
-
-```bash
-git clone https://github.com/kumanday/long-context-evals.git
-cd long-context-evals
 python3 -m unittest -v
 python3 needle_haystack.py self-test
 ```
 
-### 7.2 Inspect and configure Codex
-
-First inspect effective entries with `codex debug models`. If a local catalog is needed, generate it from the target binary using the command in section 2.3, then copy the relevant keys from [config.example.toml](config.example.toml) into `~/.codex/config.toml`.
-
-Restart Codex after changing the startup catalog and verify both the effective catalog and the window reported by a fresh run. Configuration inspection without runtime verification is insufficient.
-
-### 7.3 Run one challenge
+Plan a wave without model calls:
 
 ```bash
-mkdir -p runs
-
-python3 needle_haystack.py generate \
-  --task semantic \
-  --tokens 272000 \
-  --chars-per-token 4.72 \
-  --depths 5%,25%,50%,75%,95% \
-  --seed 1 \
-  --output runs/semantic-272000-s1.txt
-
-python3 needle_haystack.py run-cli \
-  runs/semantic-272000-s1.manifest.json \
-  --model gpt-5.6-sol \
-  --effort low
+python3 needle_haystack.py run-wave \
+  waves/paired-semantic-replication-v2.json \
+  --output runs/paired-semantic-replication-v2 \
+  --dry-run
 ```
 
-The run command writes the final response and a result JSON beside the manifest. Result JSON includes local session and rollout paths; review it before sharing.
-
-### 7.4 Recreate the screening matrix
-
-The following loop schedules the same 84 cells sequentially. It can take hours and consume substantial account capacity.
+Run or resume the frozen schedule:
 
 ```bash
-mkdir -p runs/screening
-
-for tokens in 200000 260000 272000 300000 450000 700000 899000; do
-  for task in semantic chain revision code; do
-    for seed in 1 2 3; do
-      base="runs/screening/${task}-${tokens}-s${seed}"
-      python3 needle_haystack.py generate \
-        --task "$task" \
-        --tokens "$tokens" \
-        --chars-per-token 4.72 \
-        --depths 5%,25%,50%,75%,95% \
-        --seed "$seed" \
-        --output "${base}.txt" &&
-      python3 needle_haystack.py run-cli \
-        "${base}.manifest.json" \
-        --model gpt-5.6-sol \
-        --effort low
-    done
-  done
-done
-
-python3 needle_haystack.py visualize runs/screening \
-  --output runs/screening/results.html
+python3 needle_haystack.py run-wave \
+  waves/paired-semantic-replication-v2.json \
+  --output runs/paired-semantic-replication-v2
 ```
 
-Do not merge compacted cells into the retrieval denominator. A compacted run is evidence about the client ceiling, not evidence that the original long context remained available.
+Rescore saved text-task results after a rubric correction:
 
-## 8. Recommended next phase
+```bash
+python3 needle_haystack.py rescore runs/paired-semantic-replication-v2
+```
 
-The screening wave supports a narrower, higher-power follow-up:
+Build separate substantive and protocol heatmaps:
 
-1. Run at least 20 seeds for semantic hard negatives at 95% depth across 260K, 272K, 300K, 700K, and 899K.
-2. Add multiple semantic domains, relation types, and adversarial near-match layouts.
-3. Add repository-shaped code tasks with requirements, tests, and superseded decisions spread across files and turns.
-4. Compare low, medium, and high effort on matched cells only after task diversity increases.
-5. Separate cold and repeated prompts to quantify cache effects on latency.
-6. Repeat the catalog-ceiling probes after each Codex release because bundled and remotely refreshed entries can change independently.
+```bash
+python3 needle_haystack.py visualize runs/paired-semantic-replication-v2 \
+  --metric substantive --output substantive.html
 
-## 9. Published artifacts and provenance
+python3 needle_haystack.py visualize runs/paired-semantic-replication-v2 \
+  --metric strict --output protocol.html
+```
 
-This repository publishes:
+Raw result JSON includes local session and rollout paths. Review and sanitize it before sharing.
 
-- The complete standard-library generator, runner, scorer, and visualizer.
-- Unit tests and a local self-test.
-- The 84-session wave definition.
-- Machine-readable aggregate screening results.
-- A sanitized catalog-ceiling comparison.
-- A standalone HTML heatmap.
+## Published artifacts
 
-The raw 334 MB generated corpus, 84 response/result pairs, Codex session identifiers, local rollout paths, authentication files, and generated model catalog are retained outside the public repository. The aggregate data preserve the measurements required for every table in this report without exposing local machine state.
+- [Repo-native results](RESULTS.md)
+- [Substantive heatmap](docs/screening-heatmap.html)
+- [Strict protocol heatmap](docs/protocol-heatmap.html)
+- [Machine-readable v2 summary](results/summary.json)
+- [V1 invalidation note](results/V1_INVALIDATION.md)
+- [Wave definitions](waves/)
 
 ## Sources
 
 - OpenAI, [GPT-5.6 Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol).
-- OpenAI, [model catalog](https://developers.openai.com/api/docs/models).
 - OpenAI, [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
 - OpenAI, [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode).
+- OpenAI, [evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices).
 - Greg Kamradt, [Needle In A Haystack](https://github.com/gkamradt/needle-in-a-haystack).
-- Greg Kamradt, [CreateVizFromLLMTesting.ipynb](https://github.com/gkamradt/needle-in-a-haystack/blob/main/viz/CreateVizFromLLMTesting.ipynb).
