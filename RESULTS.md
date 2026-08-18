@@ -1,20 +1,20 @@
-# Validity-corrected results
+# Long-context evaluation results
 
-> **V1 is withdrawn.** The original `164/168` claim mixed ambiguous semantic items and protocol formatting with task accuracy. See [the invalidation note](results/V1_INVALIDATION.md).
-
-The corrected v2 primary evaluation used ten paired semantic scenarios at each of seven calibrated active-context targets. Every session completed without compaction or execution failure.
+The primary evaluation used ten paired semantic scenarios at each of seven calibrated active-context targets. Every session completed without compaction or execution failure.
 
 ## Primary semantic task accuracy
 
-Each cell is `hits/runs`. All five depths were evaluated in every session.
+Each colored cell is `hits/runs`. All five depths were evaluated in every session.
+
+Legend: 🟩 10/10 · 🟨 7–9/10 · 🟧 3–6/10 · 🟥 0–2/10
 
 | Depth | 200K | 260K | 272K | 300K | 450K | 700K | 899K |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 5% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| 25% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| 50% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| 75% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| 95% | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| 5% | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 |
+| 25% | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 |
+| 50% | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 |
+| 75% | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 |
+| 95% | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 | 🟩 10/10 |
 
 For a `10/10` cell, the Wilson 95% confidence interval is **72.2–100%**. The result is strong screening evidence that no large semantic-retrieval collapse occurred; it is not proof of perfect general accuracy.
 
@@ -45,6 +45,14 @@ One semantic artifact and one revision artifact were each repeated five times at
 
 Repeatability was **60/60 substantive items** across 20 sessions. Strict formatting and latency varied on identical input; task correctness did not.
 
+## Protocol compliance heatmap
+
+This secondary heatmap shows exact response-format compliance by session. It is intentionally separate from task accuracy.
+
+| Metric | 200K | 260K | 272K | 300K | 450K | 700K | 899K |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| Strict sessions | 🟧 3/10 | 🟥 2/10 | 🟨 7/10 | 🟧 6/10 | 🟨 9/10 | 🟧 6/10 | 🟧 6/10 |
+
 ## Calibration and operational findings
 
 - The 28-session task-specific calibration wave passed 56/56 items. Mean absolute target error was 770 tokens; the maximum was 3,270 tokens.
@@ -56,7 +64,7 @@ The operational lesson is narrower than the model-quality result: agentic code r
 
 ## Visualizations and data
 
-- [Substantive heatmap](docs/screening-heatmap.html)
+- [Semantic accuracy heatmap](docs/semantic-accuracy-heatmap.html)
 - [Strict protocol heatmap](docs/protocol-heatmap.html)
 - [Machine-readable summary](results/summary.json)
 - [Wave definitions](waves/)

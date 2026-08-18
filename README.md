@@ -2,13 +2,11 @@
 
 This repository contains the reproducible code, aggregate data, and visualizations for validity-first long-context evaluations of GPT-5.6 Sol in genuine persisted Codex CLI sessions.
 
-The corrected v2 primary wave used ten paired scenarios at each of seven calibrated active-context targets from 200K to 899K. All 70 sessions completed without compaction or execution failure, and substantive semantic accuracy was 350/350. A separate 20-session repeatability wave was 60/60 substantively correct while exact evidence formatting and latency varied.
-
-The original v1 `164/168` claim is withdrawn because an audit found ambiguous semantic items, a misleading revision prompt example, evidence-format scoring errors, and uncalibrated context columns. See [the invalidation note](results/V1_INVALIDATION.md).
+The primary evaluation used ten paired scenarios at each of seven calibrated active-context targets from 200K to 899K. All 70 sessions completed without compaction or execution failure, and substantive semantic accuracy was 350/350. A separate 20-session repeatability wave was 60/60 substantively correct while exact evidence formatting and latency varied.
 
 - View the [repo-native screening results](RESULTS.md).
 - Read the [full report](REPORT.md).
-- Open the [substantive heatmap](docs/screening-heatmap.html) or [strict protocol heatmap](docs/protocol-heatmap.html) locally in a browser.
+- Open the [semantic accuracy heatmap](docs/semantic-accuracy-heatmap.html) or [strict protocol heatmap](docs/protocol-heatmap.html) locally in a browser.
 - Inspect the [aggregate screening data](results/summary.json) and [catalog comparison](results/catalog-comparison.json).
 
 The `/docs` folder also contains a GitHub Pages entry point. After this branch is merged, repository administrators can [publish it from the `main` branch's `/docs` folder](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
@@ -51,8 +49,8 @@ Run or resume a predefined randomized wave:
 
 ```bash
 python3 needle_haystack.py run-wave \
-  waves/paired-semantic-replication-v2.json \
-  --output runs/paired-semantic-replication-v2
+  waves/semantic-replication.json \
+  --output runs/semantic-replication
 ```
 
 The runner never silently retries failures. It writes an atomic `wave-status.json` and a decision log to `wave-events.jsonl` after every job.

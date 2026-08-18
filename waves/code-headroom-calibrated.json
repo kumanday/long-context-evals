@@ -1,6 +1,6 @@
 {
-  "format": "long-context-wave.v2",
-  "name": "paired-operational-calibrated-v2",
+  "format": "long-context-wave",
+  "name": "code-headroom-calibrated",
   "model": "gpt-5.6-sol",
   "reasoning_effort": "low",
   "context_lengths": [899000],

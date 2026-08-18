@@ -1497,7 +1497,7 @@ def command_visualize(args: argparse.Namespace) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
         "<!doctype html><html lang=en><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width'><title>Codex long-context screening</title><style>"
+        "<meta name=viewport content='width=device-width'><title>Codex long-context evaluation</title><style>"
         ":root{font:13px/1.35 ui-sans-serif,system-ui,sans-serif;background:#101416;color:#edf4f1;color-scheme:dark}"
         "*{box-sizing:border-box}body{max-width:1180px;margin:0 auto;padding:16px}"
         "header{margin-bottom:10px}h1{font-size:24px;line-height:1.1;letter-spacing:-.02em;margin:0 0 4px}"
@@ -1511,7 +1511,7 @@ def command_visualize(args: argparse.Namespace) -> int:
         ".missing{background:#394246;color:#aebbb6}.invalid{background:#f0496e;color:#101416}"
         "footer{margin-top:10px}a{color:#76dfbe}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}"
         "@media(max-width:760px){body{padding:12px}h1{font-size:20px}main{gap:16px}h2{align-items:flex-start;flex-direction:column;gap:1px}th,td{padding:6px 4px}}"
-        "</style><body><header><h1>Codex long-context screening</h1>"
+        "</style><body><header><h1>Codex long-context evaluation</h1>"
         f"<p>{metric_label} by requested context length and needle depth. All cells represent valid, "
         "uncompacted, tool-policy-compliant runs. Hover for actual input-token counts.</p></header><main>"
         + "".join(sections)

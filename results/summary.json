@@ -1,6 +1,5 @@
 {
-  "format": "long-context-eval-summary.v2",
-  "publication_status": "validity-corrected",
+  "format": "long-context-eval-summary",
   "model": "gpt-5.6-sol",
   "reasoning_effort": "low",
   "effective_context_window": 997500,
@@ -158,15 +157,5 @@
       "errors": 1,
       "failure": "loading turn 7 timed out after 300 seconds"
     }
-  },
-  "v1_invalidation": {
-    "previous_claim": "164/168 substantive items",
-    "validity": "withdrawn",
-    "reasons": [
-      "The 5% and 95% semantic questions shared an identical clue signature but expected different answers.",
-      "Revision strict failures copied a placeholder that the prompt itself supplied.",
-      "Evidence formatting was scored as task failure instead of protocol compliance.",
-      "Requested artifact size was presented as context length even though task-specific overhead shifted actual input substantially."
-    ]
   }
 }
