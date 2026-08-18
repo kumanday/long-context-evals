@@ -4,9 +4,12 @@ This repository contains the reproducible code, aggregate data, and visualizatio
 
 The headline result: all 84 sessions completed without compaction or execution failure. Substantive accuracy was 164/168 (97.6%), with no observed quality discontinuity at 272K. The four substantive errors were semantic hard-negative mistakes at 95% context depth.
 
+- View the [repo-native screening results](RESULTS.md).
 - Read the [full report](REPORT.md).
-- Open the [screening heatmap](docs/screening-heatmap.html) locally in a browser.
+- Open the [interactive screening heatmap](docs/screening-heatmap.html) locally in a browser.
 - Inspect the [aggregate screening data](results/summary.json) and [catalog comparison](results/catalog-comparison.json).
+
+The `/docs` folder also contains a GitHub Pages entry point. After this branch is merged, repository administrators can [publish it from the `main` branch's `/docs` folder](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## What is included
 

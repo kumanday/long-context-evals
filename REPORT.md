@@ -230,7 +230,7 @@ Semantic retrieval isolated depth because each session asked about five independ
 
 All four substantive failures occurred at 95% depth. In each case, the response selected an earlier hard-negative record instead of the later authoritative near-match. The failure cells appeared at 260K, 300K, 450K, and 700K; all three 899K semantic sessions were fully correct. This pattern points to end-of-context semantic discrimination rather than a general post-272K collapse.
 
-The [HTML heatmap](docs/screening-heatmap.html) presents the strict length-by-depth results, while [summary.json](results/summary.json) contains the machine-readable strict and substantive aggregates.
+The [repo-native results view](RESULTS.md) renders directly on GitHub. The [HTML heatmap](docs/screening-heatmap.html) provides compact color encoding and token-count tooltips, while [summary.json](results/summary.json) contains the machine-readable strict and substantive aggregates.
 
 ## 5. Findings
 

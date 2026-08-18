@@ -1061,7 +1061,7 @@ def command_visualize(args: argparse.Namespace) -> int:
         for row in model_rows:
             key = (int(row["context_length"]), float(row["target_depth_percent"]))
             cells.setdefault(key, []).append(row)
-        header = "".join(f"<th>{length:,}</th>" for length in lengths)
+        header = "".join(f"<th scope=col>{length:,}</th>" for length in lengths)
         body = []
         for depth in depths:
             values = []
@@ -1087,34 +1087,46 @@ def command_visualize(args: argparse.Namespace) -> int:
                     )
                 else:
                     values.append('<td class="missing" title="No valid uncompacted run">—</td>')
-            body.append(f"<tr><th>{depth:g}%</th>{''.join(values)}</tr>")
+            body.append(f"<tr><th scope=row>{depth:g}%</th>{''.join(values)}</tr>")
+        task_label = {
+            "chain": "Five-hop chain",
+            "code": "Code repair",
+            "revision": "Revision tracking",
+            "semantic": "Semantic retrieval",
+        }.get(task_type, task_type.replace("-", " ").title())
+        section_id = re.sub(r"[^a-z0-9]+", "-", f"{model}-{effort}-{task_type}".lower()).strip("-")
         sections.append(
-            f"<section><h2>{html.escape(model)} · effort={html.escape(effort)} "
-            f"· task={html.escape(task_type)}</h2>"
-            f"<div class=scroll><table>"
-            f"<thead><tr><th>Needle depth</th>{header}</tr></thead>"
+            f"<section><h2 id={section_id}>{html.escape(task_label)}"
+            f"<small>{html.escape(model)} · {html.escape(effort)} effort</small></h2>"
+            f"<div class=scroll><table aria-labelledby={section_id}>"
+            f"<caption class=sr-only>{html.escape(task_label)} strict accuracy by context length and depth</caption>"
+            f"<thead><tr><th scope=col>Depth</th>{header}</tr></thead>"
             f"<tbody>{''.join(body)}</tbody></table></div></section>"
         )
 
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-        "<title>Codex long-context retrieval</title><style>"
-        ":root{font-family:ui-sans-serif,system-ui;background:#101416;color:#edf4f1}"
-        "body{max-width:1200px;margin:40px auto;padding:0 24px}h1{margin-bottom:8px}"
-        "p{color:#aebbb6}.scroll{overflow:auto}table{border-collapse:separate;border-spacing:4px}"
-        "th,td{min-width:86px;padding:12px;text-align:center;border-radius:6px}"
-        "th{background:#20282b}td{color:#101416;font-weight:800}.missing{background:#394246;color:#aebbb6}"
-        ".invalid{background:#f0496e;color:#fff}"
-        "section{margin:32px 0}a{color:#76dfbe}</style>"
-        "<h1>Codex long-context retrieval</h1>"
-        "<p>Columns are requested context lengths in tokens; rows are planted needle depths. "
-        "Cells average strict scores across valid, uncompacted, tool-policy-compliant runs. "
-        "Hover for actual input-token counts.</p>"
+        "<!doctype html><html lang=en><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width'><title>Codex long-context screening</title><style>"
+        ":root{font:13px/1.35 ui-sans-serif,system-ui,sans-serif;background:#101416;color:#edf4f1;color-scheme:dark}"
+        "*{box-sizing:border-box}body{max-width:1180px;margin:0 auto;padding:16px}"
+        "header{margin-bottom:10px}h1{font-size:24px;line-height:1.1;letter-spacing:-.02em;margin:0 0 4px}"
+        "p{font-size:12px;line-height:1.4;color:#aebbb6;margin:0}main{display:grid;gap:12px;min-width:0}"
+        "section,.scroll{min-width:0}section{margin:0}h2{display:flex;align-items:baseline;gap:8px;font-size:14px;line-height:1.2;margin:0 0 4px}"
+        "h2 small{font-size:11px;font-weight:500;color:#aebbb6}.scroll{overflow:auto}"
+        "table{width:100%;min-width:720px;table-layout:fixed;border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-nums}"
+        "th,td{padding:6px 5px;text-align:center;border-radius:4px;font-size:12px;line-height:1.1}"
+        "th{background:#20282b}thead th{font-size:11px}tbody th{width:68px}td{color:#101416;font-weight:700}"
+        ".missing{background:#394246;color:#aebbb6}.invalid{background:#f0496e;color:#101416}"
+        "footer{margin-top:10px}a{color:#76dfbe}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}"
+        "@media(max-width:760px){body{padding:12px}h1{font-size:20px}main{gap:16px}h2{align-items:flex-start;flex-direction:column;gap:1px}th,td{padding:6px 4px}}"
+        "</style><body><header><h1>Codex long-context screening</h1>"
+        "<p>Strict accuracy by requested context length and needle depth. All cells represent valid, "
+        "uncompacted, tool-policy-compliant runs. Hover for actual input-token counts.</p></header><main>"
         + "".join(sections)
-        + "<p>Visualization structure inspired by Greg Kamradt’s "
-          "<a href='https://github.com/gkamradt/needle-in-a-haystack'>Needle In A Haystack</a>.</p>",
+        + "</main><footer><p>Visualization structure inspired by Greg Kamradt’s "
+          "<a href='https://github.com/gkamradt/needle-in-a-haystack'>Needle In A Haystack</a>.</p></footer></body></html>",
         encoding="utf-8",
     )
     print(f"visualization={output}")
@@ -1142,7 +1154,11 @@ def command_self_test(_: argparse.Namespace) -> int:
         }]}), encoding="utf-8")
         chart = Path(directory) / "chart.html"
         command_visualize(argparse.Namespace(inputs=[str(result)], output=str(chart)))
-        assert "fake" in chart.read_text(encoding="utf-8")
+        chart_text = chart.read_text(encoding="utf-8")
+        assert "fake" in chart_text
+        assert "<html lang=en>" in chart_text
+        assert "<caption class=sr-only>" in chart_text
+        assert "section,.scroll{min-width:0}" in chart_text
         events = parse_cli_events(
             '{"type":"thread.started","thread_id":"test-thread"}\n'
             '{"type":"item.completed","item":{"type":"command_execution"}}\n'
