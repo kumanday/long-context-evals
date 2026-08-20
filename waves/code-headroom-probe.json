@@ -1,0 +1,17 @@
+{
+  "format": "long-context-wave",
+  "name": "code-headroom-probe",
+  "model": "gpt-5.6-sol",
+  "reasoning_effort": "low",
+  "context_lengths": [899000],
+  "tasks": ["code"],
+  "seeds": [103],
+  "repetitions": 2,
+  "depths": [0.05, 0.25, 0.5, 0.75, 0.95],
+  "chars_per_token": 4.72,
+  "chunk_chars": 500000,
+  "compact_limit": 990000,
+  "timeout": 300,
+  "schedule_seed": 2026081804,
+  "expected_sessions": 2
+}

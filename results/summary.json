@@ -1,0 +1,161 @@
+{
+  "format": "long-context-eval-summary",
+  "model": "gpt-5.6-sol",
+  "reasoning_effort": "low",
+  "effective_context_window": 997500,
+  "primary_semantic": {
+    "sessions": 70,
+    "paired_scenarios": 10,
+    "contexts_per_scenario": 7,
+    "valid_sessions": 70,
+    "compacted_sessions": 0,
+    "failed_sessions": 0,
+    "strict_complete_sessions": 39,
+    "strict_hits": 195,
+    "substantive_hits": 350,
+    "total_items": 350,
+    "per_cell_wilson_95_interval_for_10_of_10": [0.722, 1.0],
+    "by_context": [
+      {
+        "target_tokens": 200000,
+        "sessions": 10,
+        "actual_input_min": 200216,
+        "actual_input_max": 200414,
+        "strict_hits": 15,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 40.1,
+        "min_seconds": 33.7,
+        "max_seconds": 176.3
+      },
+      {
+        "target_tokens": 260000,
+        "sessions": 10,
+        "actual_input_min": 260438,
+        "actual_input_max": 260622,
+        "strict_hits": 10,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 49.5,
+        "min_seconds": 43.7,
+        "max_seconds": 125.5
+      },
+      {
+        "target_tokens": 272000,
+        "sessions": 10,
+        "actual_input_min": 268930,
+        "actual_input_max": 272202,
+        "strict_hits": 35,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 49.9,
+        "min_seconds": 44.4,
+        "max_seconds": 57.2
+      },
+      {
+        "target_tokens": 300000,
+        "sessions": 10,
+        "actual_input_min": 299985,
+        "actual_input_max": 300307,
+        "strict_hits": 30,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 51.7,
+        "min_seconds": 42.9,
+        "max_seconds": 62.6
+      },
+      {
+        "target_tokens": 450000,
+        "sessions": 10,
+        "actual_input_min": 447214,
+        "actual_input_max": 450610,
+        "strict_hits": 45,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 78.7,
+        "min_seconds": 59.9,
+        "max_seconds": 91.7
+      },
+      {
+        "target_tokens": 700000,
+        "sessions": 10,
+        "actual_input_min": 699840,
+        "actual_input_max": 700459,
+        "strict_hits": 30,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 107.3,
+        "min_seconds": 98.4,
+        "max_seconds": 334.4
+      },
+      {
+        "target_tokens": 899000,
+        "sessions": 10,
+        "actual_input_min": 898343,
+        "actual_input_max": 899082,
+        "strict_hits": 30,
+        "substantive_hits": 50,
+        "total_items": 50,
+        "median_seconds": 136.6,
+        "min_seconds": 126.2,
+        "max_seconds": 150.8
+      }
+    ],
+    "by_depth": [
+      {"depth": 5, "substantive_hits": 70, "total_items": 70},
+      {"depth": 25, "substantive_hits": 70, "total_items": 70},
+      {"depth": 50, "substantive_hits": 70, "total_items": 70},
+      {"depth": 75, "substantive_hits": 70, "total_items": 70},
+      {"depth": 95, "substantive_hits": 70, "total_items": 70}
+    ]
+  },
+  "repeatability": {
+    "sessions": 20,
+    "valid_sessions": 20,
+    "compacted_sessions": 0,
+    "failed_sessions": 0,
+    "strict_complete_sessions": 14,
+    "substantive_hits": 60,
+    "total_items": 60,
+    "cells": [
+      {"task": "semantic", "target_tokens": 272000, "repetitions": 5, "strict_sessions": 2, "substantive_hits": 25, "total_items": 25, "actual_input_min": 272006, "actual_input_max": 272009, "median_seconds": 54.3, "min_seconds": 50.9, "max_seconds": 70.4},
+      {"task": "semantic", "target_tokens": 899000, "repetitions": 5, "strict_sessions": 4, "substantive_hits": 25, "total_items": 25, "actual_input_min": 898633, "actual_input_max": 898639, "median_seconds": 162.0, "min_seconds": 124.1, "max_seconds": 180.5},
+      {"task": "revision", "target_tokens": 272000, "repetitions": 5, "strict_sessions": 4, "substantive_hits": 5, "total_items": 5, "actual_input_min": 272896, "actual_input_max": 272908, "median_seconds": 50.5, "min_seconds": 44.4, "max_seconds": 61.3},
+      {"task": "revision", "target_tokens": 899000, "repetitions": 5, "strict_sessions": 4, "substantive_hits": 5, "total_items": 5, "actual_input_min": 898509, "actual_input_max": 898515, "median_seconds": 155.7, "min_seconds": 137.7, "max_seconds": 226.2}
+    ]
+  },
+  "calibration": {
+    "sessions": 28,
+    "valid_sessions": 28,
+    "substantive_hits": 56,
+    "total_items": 56,
+    "mean_absolute_target_error_tokens": 770,
+    "max_absolute_target_error_tokens": 3270
+  },
+  "canary": {
+    "sessions": 36,
+    "valid_sessions": 35,
+    "failed_sessions": 1,
+    "substantive_hits": 71,
+    "total_valid_items": 71,
+    "failure": "899K uncalibrated code repair final turn exited without a response"
+  },
+  "operational_probes": {
+    "uncalibrated_899k_code_seed_103": {
+      "attempts": 3,
+      "errors": 3,
+      "explicit_context_window_exhaustion": 2,
+      "unclassified_final_turn_failure": 1
+    },
+    "calibrated_899k_code_seed_104": {
+      "attempts": 1,
+      "passes": 1,
+      "actual_input_tokens": 902270
+    },
+    "calibrated_899k_code_seed_103": {
+      "attempts": 1,
+      "errors": 1,
+      "failure": "loading turn 7 timed out after 300 seconds"
+    }
+  }
+}

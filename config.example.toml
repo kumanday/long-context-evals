@@ -1,0 +1,6 @@
+# Copy these keys into ~/.codex/config.toml after generating a compatible
+# local model catalog as described in REPORT.md.
+model = "gpt-5.6-sol"
+model_context_window = 1_050_000
+model_auto_compact_token_limit = 900_000
+model_catalog_json = "/absolute/path/to/models-1m.json"
