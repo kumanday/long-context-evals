@@ -14,6 +14,7 @@ from pathlib import Path
 import random
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -243,6 +244,10 @@ def generate_challenge_files(
         return generate_code_challenge(
             artifact, target_tokens, depths, seed, chars_per_token, topic
         )
+    if task_type == "ledger":
+        return generate_ledger_challenge(
+            artifact, target_tokens, depths, seed, chars_per_token, topic
+        )
     if task_type != "semantic":
         raise ValueError(f"unsupported challenge task: {task_type}")
     if target_tokens < 1_000 or chars_per_token <= 0:
@@ -353,9 +358,13 @@ def generate_chain_challenge(
     if len(depths) < 2 or target_tokens < 1_000 or chars_per_token <= 0:
         raise ValueError("chain requires at least two depths and a valid target size")
     target_chars = round(target_tokens * chars_per_token)
-    digest = hashlib.sha256(f"chain:{seed}".encode()).hexdigest().upper()
-    nodes = [f"NODE-{digest[index * 8:(index + 1) * 8]}" for index in range(len(depths))]
-    final_value = f"VALUE-{digest[len(depths) * 8:len(depths) * 8 + 12]}"
+    nodes = [
+        f"NODE-{hashlib.sha256(f'chain:{seed}:node:{index}'.encode()).hexdigest()[:8].upper()}"
+        for index in range(len(depths))
+    ]
+    final_value = (
+        f"VALUE-{hashlib.sha256(f'chain:{seed}:final'.encode()).hexdigest()[:12].upper()}"
+    )
     values = nodes[1:] + [final_value]
     parts = [
         "SYNTHETIC LINKAGE REGISTRY\n"
@@ -372,7 +381,7 @@ def generate_chain_challenge(
             length += len(text)
             slot += 1
         record_id = f"RECORD CHAIN-{seed:08X}-{index:02d}"
-        distractor = f"NODE-{digest[index * 8:index * 8 + 6]}ZZ"
+        distractor = f"{nodes[index][:-2]}ZZ"
         block = (
             f"DISTRACTOR CHAIN-{seed:08X}-{index:02d} | unverified linkage\n"
             f"{distractor} resolves to VALUE-REJECTED.\n\n"
@@ -505,6 +514,103 @@ def generate_revision_challenge(
         "prompt_chars": len(prompt), "prompt_tokens_estimate": round(len(prompt) / chars_per_token),
         "artifact": str(artifact), "prompt": str(prompt_path),
         "question": question, "expected": expected, "allow_tools": False,
+    }
+    require_valid_challenge(manifest)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def generate_ledger_challenge(
+    artifact: Path,
+    target_tokens: int,
+    depths: list[float],
+    seed: int,
+    chars_per_token: float,
+    topic: str,
+) -> dict:
+    if len(depths) < 4 or target_tokens < 1_000 or chars_per_token <= 0:
+        raise ValueError("ledger requires at least four depths and a valid target size")
+    modulus = 10_007
+    initial = 100 + seed % 100
+    ledger = f"LEDGER-{hashlib.sha256(f'ledger:{seed}'.encode()).hexdigest()[:10].upper()}"
+    sequences = list(range(1, len(depths) + 1))
+    physical_order = sequences.copy()
+    random.Random(f"ledger-order:{seed}").shuffle(physical_order)
+    operations = {}
+    for sequence in sequences:
+        digest = hashlib.sha256(f"ledger-op:{seed}:{sequence}".encode()).digest()
+        operations[sequence] = ((2, 3, 5, 7)[digest[0] % 4], 1 + digest[1] % 97)
+    state = initial
+    for sequence in sequences:
+        multiplier, increment = operations[sequence]
+        state = (state * multiplier + increment) % modulus
+
+    target_chars = round(target_tokens * chars_per_token)
+    parts = [
+        "SYNTHETIC ORDERED STATE LEDGER\n"
+        f"Topic: {topic}\nOnly verified operations affect the requested ledger.\n\n"
+    ]
+    length = len(parts[0])
+    records_by_sequence = {}
+    offsets = []
+    for index, (depth, sequence) in enumerate(zip(depths, physical_order)):
+        slot = 1
+        while length < round(target_chars * depth):
+            text = paired_hay_record(seed, index, slot, topic)
+            parts.append(text)
+            length += len(text)
+            slot += 1
+        multiplier, increment = operations[sequence]
+        record_id = f"RECORD LEDGER-{seed:08X}-{sequence:03d}"
+        block = (
+            f"DISTRACTOR LEDGER-{seed:08X}-{sequence:03d} | proposed operation\n"
+            f"Ledger {ledger}; sequence {sequence}; multiply by {multiplier + 1}; add {increment + 3}.\n\n"
+            f"{record_id} | verified operation\n"
+            f"Ledger {ledger}; effective sequence {sequence}; multiply by {multiplier}; add {increment}.\n\n"
+        )
+        records_by_sequence[sequence] = record_id
+        offsets.append(length + block.index(record_id))
+        parts.append(block)
+        length += len(block)
+    slot = 1
+    while length < target_chars:
+        text = paired_hay_record(seed, len(depths), slot, topic)
+        parts.append(text)
+        length += len(text)
+        slot += 1
+    context = "".join(parts)
+    evidence = [records_by_sequence[sequence] for sequence in sequences]
+    answer = f"STATE-{state:04d}"
+    question = (
+        f"For {ledger}, start at {initial}. Process every verified operation by effective sequence. "
+        f"For each operation set state = (state * multiplier + increment) modulo {modulus}. "
+        "What final state remains? Return JSON only as "
+        f'{{"answers":[{{"key":"{ledger}","answer":"STATE-0000","evidence":["RECORD ..."]}}]}}. '
+        "List every verified operation record in effective sequence order. Use record IDs only in "
+        "evidence; do not include record text."
+    )
+    expected = [{
+        "key": ledger, "answer": answer, "evidence": evidence,
+        "target_depth": sum(depths) / len(depths),
+        "actual_char_depth": round(sum(offsets) / len(offsets) / len(context), 6),
+    }]
+    prompt = f"<CONTEXT>\n{context}</CONTEXT>\n\n<QUESTION>\n{question}\n</QUESTION>\n"
+    artifact = artifact.resolve()
+    manifest_path, prompt_path = companion_paths(artifact)
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text(context, encoding="utf-8")
+    prompt_path.write_text(prompt, encoding="utf-8")
+    manifest = {
+        "format": "long-context-challenge.v2", "task_type": "ledger",
+        "seed": seed, "topic": topic, "target_tokens_estimate": target_tokens,
+        "chars_per_token": chars_per_token, "artifact_chars": len(context),
+        "artifact_words": len(context.split()),
+        "artifact_tokens_estimate": round(len(context) / chars_per_token),
+        "prompt_chars": len(prompt), "prompt_tokens_estimate": round(len(prompt) / chars_per_token),
+        "artifact": str(artifact), "prompt": str(prompt_path),
+        "question": question, "expected": expected, "allow_tools": False,
+        "ledger_initial": initial, "ledger_modulus": modulus,
+        "ledger_operations": operations,
     }
     require_valid_challenge(manifest)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -1019,7 +1125,9 @@ def command_run_cli(args: argparse.Namespace) -> int:
                         args.codex, "exec", "resume", *common, "--all",
                         "-o", str(loader_path), thread_id, "-",
                     ]
+                turn_started = time.monotonic()
                 process = run_process(command, prompt, cwd, args.timeout)
+                turn_elapsed = round(time.monotonic() - turn_started, 3)
                 events = parse_cli_events(process.stdout)
                 thread_id = thread_id or events["thread_id"]
                 reply = loader_path.read_text(encoding="utf-8").strip() if loader_path.exists() else ""
@@ -1027,6 +1135,7 @@ def command_run_cli(args: argparse.Namespace) -> int:
                     "kind": "load", "index": index, "reply": reply,
                     "usage": events["usage"], "tool_events": events["tool_events"],
                     "compaction_events": events["compaction_events"],
+                    "elapsed_seconds": turn_elapsed,
                     "returncode": process.returncode, "errors": events["errors"],
                     "stderr_tail": process.stderr[-4_000:],
                 })
@@ -1038,12 +1147,15 @@ def command_run_cli(args: argparse.Namespace) -> int:
                 args.codex, "exec", "resume", *common, "--all",
                 "-o", str(response_path), thread_id, "-",
             ]
+            turn_started = time.monotonic()
             process = run_process(command, retrieval_question(manifest), cwd, args.timeout)
+            turn_elapsed = round(time.monotonic() - turn_started, 3)
             events = parse_cli_events(process.stdout)
             turn_records.append({
                 "kind": "question", "usage": events["usage"],
                 "tool_events": events["tool_events"],
                 "compaction_events": events["compaction_events"],
+                "elapsed_seconds": turn_elapsed,
                 "returncode": process.returncode, "errors": events["errors"],
                 "stderr_tail": process.stderr[-4_000:],
             })
@@ -1114,6 +1226,13 @@ def command_run_cli(args: argparse.Namespace) -> int:
         "artifact_target_tokens": manifest["target_tokens_estimate"],
         "actual_input_tokens": actual_input_tokens, "model_context_window": metrics["context_window"],
         "elapsed_seconds": elapsed, "status": "completed" if failure is None else "error",
+        "load_elapsed_seconds": round(sum(
+            turn.get("elapsed_seconds", 0) for turn in turn_records if turn["kind"] == "load"
+        ), 3),
+        "question_elapsed_seconds": next((
+            turn.get("elapsed_seconds") for turn in reversed(turn_records)
+            if turn["kind"] == "question"
+        ), None),
         "pure_context_run": valid, "tool_events": tool_events,
         "compaction_events": compaction_events, "turns": turn_records,
         "score": score, "rows": rows, "response": str(response_path), "error": failure,
@@ -1165,6 +1284,131 @@ def result_files(inputs: list[str]) -> list[Path]:
     return sorted(set(file.resolve() for file in files if file.is_file()))
 
 
+def summarize_reasoning_results(files: list[Path]) -> dict:
+    grouped: dict[tuple[str, int], list[dict]] = {}
+    for path in files:
+        result = json.loads(path.read_text(encoding="utf-8"))
+        task = result.get("task_type")
+        context = result.get("target_context_tokens")
+        if task not in {"chain", "ledger", "revision"} or context is None:
+            continue
+        grouped.setdefault((task, int(context)), []).append(result)
+    tasks: dict[str, dict[str, dict]] = {}
+    for (task, context), results in sorted(grouped.items()):
+        valid = [result for result in results if result.get("pure_context_run")]
+        passed = sum(
+            result.get("score", {}).get("substantive_hits")
+            == result.get("score", {}).get("total")
+            for result in valid
+        )
+        question_times = []
+        for result in valid:
+            question_time = result.get("question_elapsed_seconds")
+            if question_time is None:
+                question_time = next((
+                    turn.get("elapsed_seconds") for turn in reversed(result.get("turns", []))
+                    if turn.get("kind") == "question"
+                ), None)
+            if question_time is not None:
+                question_times.append(float(question_time))
+        total_times = [float(result["elapsed_seconds"]) for result in valid]
+        actual_inputs = [
+            int(result["actual_input_tokens"]) for result in valid
+            if result.get("actual_input_tokens") is not None
+        ]
+        low, high = wilson_interval(passed, len(valid)) if valid else (None, None)
+        tasks.setdefault(task, {})[str(context)] = {
+            "sessions": len(results), "valid_sessions": len(valid),
+            "passed": passed, "errors": len(results) - len(valid),
+            "accuracy": round(passed / len(valid), 6) if valid else None,
+            "wilson_95": [round(low, 6), round(high, 6)] if valid else None,
+            "actual_input_min": min(actual_inputs) if actual_inputs else None,
+            "actual_input_max": max(actual_inputs) if actual_inputs else None,
+            "median_question_seconds": round(statistics.median(question_times), 3)
+            if question_times else None,
+            "min_question_seconds": round(min(question_times), 3) if question_times else None,
+            "max_question_seconds": round(max(question_times), 3) if question_times else None,
+            "median_total_seconds": round(statistics.median(total_times), 3)
+            if total_times else None,
+            "min_total_seconds": round(min(total_times), 3) if total_times else None,
+            "max_total_seconds": round(max(total_times), 3) if total_times else None,
+        }
+    return {"format": "reasoning-summary.v1", "tasks": tasks}
+
+
+def write_reasoning_report(summary: dict, output: Path) -> None:
+    tasks = summary.get("tasks", {})
+    contexts = sorted({
+        int(context) for cells in tasks.values() for context in cells
+    })
+    labels = {"chain": "Distributed chain", "ledger": "Ordered state ledger", "revision": "Revision tracking"}
+
+    def table(metric: str) -> str:
+        rows = []
+        for task, cells in sorted(tasks.items()):
+            values = []
+            for context in contexts:
+                cell = cells.get(str(context))
+                if not cell or not cell.get("valid_sessions"):
+                    values.append('<td class="missing">—</td>')
+                    continue
+                if metric == "accuracy":
+                    value = cell["accuracy"]
+                    text = f'{cell["passed"]}/{cell["valid_sessions"]}'
+                    detail = f'95% CI {cell["wilson_95"][0]:.0%}-{cell["wilson_95"][1]:.0%}'
+                    values.append(
+                        f'<td style="background:{heat_color(value)}"><strong>{text}</strong><small>{detail}</small></td>'
+                    )
+                elif metric == "question_latency":
+                    value = cell.get("median_question_seconds")
+                    text = f"{value:.1f}s" if value is not None else "—"
+                    detail = (
+                        f'{cell["min_question_seconds"]:.1f}-{cell["max_question_seconds"]:.1f}s'
+                        if value is not None else "missing"
+                    )
+                    values.append(f'<td><strong>{text}</strong><small>{detail}</small></td>')
+                else:
+                    value = cell.get("median_total_seconds")
+                    text = f"{value:.1f}s" if value is not None else "—"
+                    detail = (
+                        f'{cell["min_total_seconds"]:.1f}-{cell["max_total_seconds"]:.1f}s'
+                        if value is not None else "missing"
+                    )
+                    values.append(f'<td><strong>{text}</strong><small>{detail}</small></td>')
+            rows.append(f'<tr><th>{html.escape(labels.get(task, task))}</th>{"".join(values)}</tr>')
+        header = "".join(f"<th>{context // 1000}K</th>" for context in contexts)
+        return f'<table><thead><tr><th>Task</th>{header}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        "<!doctype html><html lang=en><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width'><title>Codex long-context reasoning</title><style>"
+        ":root{font:15px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101416;color:#edf4f1;color-scheme:dark}"
+        "*{box-sizing:border-box}body{max-width:1180px;margin:0 auto;padding:24px}h1{margin:0 0 4px;font-size:28px}"
+        "p{margin:0 0 22px;color:#aebbb6}main{display:grid;gap:28px}h2{margin:0 0 8px;font-size:18px}"
+        ".scroll{overflow:auto}table{width:100%;min-width:680px;border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums}"
+        "th,td{padding:12px;text-align:center;border-radius:5px;background:#20282b}tbody th{text-align:left;width:220px}"
+        "td{color:#101416}td:not([style]){color:#edf4f1}strong{display:block;font-size:18px}small{display:block;margin-top:2px;opacity:.72}"
+        ".missing{color:#aebbb6!important;background:#394246}@media(max-width:760px){body{padding:14px}}"
+        "</style><body><h1>Codex long-context reasoning</h1>"
+        "<p>Reasoning correctness and final question-turn latency. Loading time is measured separately and excluded from the latency panel.</p>"
+        f"<main><section><h2>Reasoning accuracy</h2><div class=scroll>{table('accuracy')}</div></section>"
+        f"<section><h2>Final-turn latency</h2><div class=scroll>{table('question_latency')}</div></section>"
+        f"<section><h2>End-to-end runtime</h2><div class=scroll>{table('total_runtime')}</div></section>"
+        "</main></body></html>",
+        encoding="utf-8",
+    )
+
+
+def command_reasoning_report(args: argparse.Namespace) -> int:
+    summary = summarize_reasoning_results(result_files(args.inputs))
+    if args.summary:
+        write_json_atomic(Path(args.summary).resolve(), summary)
+    write_reasoning_report(summary, Path(args.output).resolve())
+    print(f"reasoning_report={Path(args.output).resolve()}")
+    return 0
+
+
 def build_wave_jobs(config: dict) -> list[dict]:
     lengths = [int(value) for value in config.get("context_lengths", [])]
     tasks = list(config.get("tasks", []))
@@ -1172,7 +1416,7 @@ def build_wave_jobs(config: dict) -> list[dict]:
     repetitions = int(config.get("repetitions", 1))
     if not lengths or not tasks or not seeds or repetitions < 1:
         raise ValueError("wave requires context_lengths, tasks, seeds, and positive repetitions")
-    unknown = set(tasks) - {"semantic", "chain", "revision", "code"}
+    unknown = set(tasks) - {"semantic", "chain", "revision", "code", "ledger"}
     if unknown:
         raise ValueError(f"unsupported wave tasks: {', '.join(sorted(unknown))}")
     jobs = []
@@ -1480,6 +1724,7 @@ def command_visualize(args: argparse.Namespace) -> int:
         task_label = {
             "chain": "Five-hop chain",
             "code": "Code repair",
+            "ledger": "Ordered state ledger",
             "revision": "Revision tracking",
             "semantic": "Semantic retrieval",
         }.get(task_type, task_type.replace("-", " ").title())
@@ -1574,7 +1819,7 @@ def parser() -> argparse.ArgumentParser:
 
     generate = commands.add_parser("generate", help="create artifact, manifest, and ready-to-run prompt")
     generate.add_argument(
-        "--task", choices=("literal", "semantic", "chain", "revision", "code"), default="literal"
+        "--task", choices=("literal", "semantic", "chain", "revision", "code", "ledger"), default="literal"
     )
     generate.add_argument("--tokens", type=int, required=True, help="target estimated artifact tokens")
     generate.add_argument("--output", required=True, help="artifact path, usually ending in .txt")
@@ -1637,6 +1882,14 @@ def parser() -> argparse.ArgumentParser:
     visualize.add_argument("--output", required=True, help="HTML output path")
     visualize.add_argument("--metric", choices=("substantive", "strict"), default="substantive")
     visualize.set_defaults(handler=command_visualize)
+
+    reasoning_report = commands.add_parser(
+        "reasoning-report", help="summarize reasoning accuracy and final-turn latency"
+    )
+    reasoning_report.add_argument("inputs", nargs="+", help="result JSON files or directories")
+    reasoning_report.add_argument("--output", required=True, help="HTML report path")
+    reasoning_report.add_argument("--summary", help="optional machine-readable JSON summary path")
+    reasoning_report.set_defaults(handler=command_reasoning_report)
 
     self_test = commands.add_parser("self-test", help="run local generation/scoring checks without a model")
     self_test.set_defaults(handler=command_self_test)

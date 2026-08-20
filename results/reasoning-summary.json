@@ -1,0 +1,123 @@
+{
+  "format": "reasoning-summary.v1",
+  "tasks": {
+    "chain": {
+      "200000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 198117,
+        "actual_input_max": 198343,
+        "median_question_seconds": 12.063,
+        "min_question_seconds": 11.573,
+        "max_question_seconds": 13.209,
+        "median_total_seconds": 31.901,
+        "min_total_seconds": 29.717,
+        "max_total_seconds": 35.78
+      },
+      "450000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 447105,
+        "actual_input_max": 447345,
+        "median_question_seconds": 13.088,
+        "min_question_seconds": 12.715,
+        "max_question_seconds": 17.295,
+        "median_total_seconds": 54.712,
+        "min_total_seconds": 53.741,
+        "max_total_seconds": 63.529
+      },
+      "899000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 896485,
+        "actual_input_max": 896912,
+        "median_question_seconds": 14.549,
+        "min_question_seconds": 13.728,
+        "max_question_seconds": 17.31,
+        "median_total_seconds": 124.126,
+        "min_total_seconds": 117.941,
+        "max_total_seconds": 125.986
+      }
+    },
+    "ledger": {
+      "200000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 197818,
+        "actual_input_max": 197953,
+        "median_question_seconds": 18.013,
+        "min_question_seconds": 16.74,
+        "max_question_seconds": 20.762,
+        "median_total_seconds": 39.152,
+        "min_total_seconds": 35.604,
+        "max_total_seconds": 40.425
+      },
+      "450000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 446134,
+        "actual_input_max": 446287,
+        "median_question_seconds": 19.378,
+        "min_question_seconds": 17.684,
+        "max_question_seconds": 20.26,
+        "median_total_seconds": 63.0,
+        "min_total_seconds": 58.472,
+        "max_total_seconds": 75.046
+      },
+      "899000": {
+        "sessions": 5,
+        "valid_sessions": 5,
+        "passed": 5,
+        "errors": 0,
+        "accuracy": 1.0,
+        "wilson_95": [
+          0.565518,
+          1.0
+        ],
+        "actual_input_min": 894190,
+        "actual_input_max": 894648,
+        "median_question_seconds": 19.02,
+        "min_question_seconds": 18.159,
+        "max_question_seconds": 21.481,
+        "median_total_seconds": 123.729,
+        "min_total_seconds": 121.536,
+        "max_total_seconds": 134.311
+      }
+    }
+  }
+}

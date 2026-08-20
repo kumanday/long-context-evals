@@ -166,6 +166,23 @@ class ChallengeSuiteTests(unittest.TestCase):
             self.assertEqual(rescored["score"]["substantive_hits"], 1)
             self.assertEqual(rescored["rows"][0]["substantive_score"], 1)
 
+    def test_chain_supports_twenty_unique_hops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            depths = [(index + 0.5) / 20 for index in range(20)]
+            manifest = nh.generate_challenge_files(
+                Path(directory) / "chain-20.txt", "chain", 5_000,
+                depths, 22, 4.0, "chain archive",
+            )
+            item = manifest["expected"][0]
+            self.assertEqual(len(item["evidence"]), 20)
+            self.assertRegex(item["answer"], r"^VALUE-[0-9A-F]{12}$")
+            starts = [
+                line.split(" resolves to ", 1)[0]
+                for line in Path(manifest["artifact"]).read_text().splitlines()
+                if line.startswith("NODE-") and " resolves to " in line
+            ]
+            self.assertEqual(len(starts), len(set(starts)))
+
     def test_revision_task_resolves_revocations_in_effective_order(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = nh.generate_challenge_files(
@@ -193,6 +210,28 @@ class ChallengeSuiteTests(unittest.TestCase):
                 "exact response key" in error
                 for error in nh.validate_challenge_manifest(broken)
             ))
+
+    def test_ledger_task_applies_every_distributed_operation_in_effective_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            depths = [0.05, 0.18, 0.31, 0.44, 0.57, 0.70, 0.83, 0.95]
+            manifest = nh.generate_challenge_files(
+                Path(directory) / "ledger.txt", "ledger", 4_000,
+                depths, 21, 4.0, "ledger archive",
+            )
+            item = manifest["expected"][0]
+            self.assertEqual(manifest["task_type"], "ledger")
+            self.assertEqual(len(item["evidence"]), len(depths))
+            self.assertIn("effective sequence", manifest["question"])
+            response = json.dumps({"answers": [{
+                "key": item["key"], "answer": item["answer"],
+                "evidence": item["evidence"],
+            }]})
+            self.assertEqual(nh.score_response(manifest, response)["substantive_hits"], 1)
+            missing_record = json.dumps({"answers": [{
+                "key": item["key"], "answer": item["answer"],
+                "evidence": item["evidence"][:-1],
+            }]})
+            self.assertEqual(nh.score_response(manifest, missing_record)["substantive_hits"], 0)
 
     def test_code_task_scores_workspace_with_hidden_tests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -236,6 +275,41 @@ class ChallengeSuiteTests(unittest.TestCase):
                 inputs=[str(result)], output=str(strict), metric="strict",
             ))
             self.assertIn("1/3", strict.read_text())
+
+    def test_reasoning_summary_separates_question_latency_from_total_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for index, (passed, total_seconds, question_seconds) in enumerate((
+                (True, 40.0, 8.0),
+                (False, 50.0, 12.0),
+                (True, 60.0, 10.0),
+            )):
+                path = Path(directory) / f"ledger-{index}.result.json"
+                path.write_text(json.dumps({
+                    "task_type": "ledger", "target_context_tokens": 200_000,
+                    "actual_input_tokens": 201_000 + index,
+                    "pure_context_run": True, "elapsed_seconds": total_seconds,
+                    "score": {"substantive_hits": int(passed), "total": 1},
+                    "turns": [
+                        {"kind": "load", "elapsed_seconds": total_seconds - question_seconds},
+                        {"kind": "question", "elapsed_seconds": question_seconds},
+                    ],
+                }))
+                paths.append(path)
+            summary = nh.summarize_reasoning_results(paths)
+            cell = summary["tasks"]["ledger"]["200000"]
+            self.assertEqual((cell["passed"], cell["valid_sessions"]), (2, 3))
+            self.assertEqual(cell["median_question_seconds"], 10.0)
+            self.assertEqual(cell["median_total_seconds"], 50.0)
+            report = Path(directory) / "reasoning.html"
+            nh.write_reasoning_report(summary, report)
+            html = report.read_text()
+            self.assertIn("Reasoning accuracy", html)
+            self.assertIn("Final-turn latency", html)
+            self.assertIn("End-to-end runtime", html)
+            self.assertIn("2/3", html)
+            self.assertIn("10.0s", html)
+            self.assertIn("50.0s", html)
 
     def test_wave_schedule_is_complete_deterministic_and_randomized(self):
         config = {

@@ -2,18 +2,20 @@
 
 This repository contains the reproducible code, aggregate data, and visualizations for validity-first long-context evaluations of GPT-5.6 Sol in genuine persisted Codex CLI sessions.
 
-The primary evaluation used ten paired scenarios at each of seven calibrated active-context targets from 200K to 899K. All 70 sessions completed without compaction or execution failure, and substantive semantic accuracy was 350/350. A separate 20-session repeatability wave was 60/60 substantively correct while exact evidence formatting and latency varied.
+The reasoning evaluation used five paired scenarios at 200K, 450K, and 899K active-context targets. Each scenario required either a 20-hop distributed chain or 20 ordered arithmetic state transitions. All 30 sessions completed without compaction or execution failure and passed substantively. Median final-turn latency increased from 12.1s to 14.5s for the chain and from 18.0s to 19.0s for the ledger; median end-to-end runtime rose from roughly 32–39s to 124s because the larger contexts required more loading turns.
+
+The earlier semantic screening used ten paired scenarios at seven calibrated targets from 200K to 899K. All 70 sessions completed without compaction or execution failure, and substantive semantic accuracy was 350/350.
 
 - View the [repo-native screening results](RESULTS.md).
 - Read the [full report](REPORT.md).
-- Open the [semantic accuracy heatmap](docs/semantic-accuracy-heatmap.html) or [strict protocol heatmap](docs/protocol-heatmap.html) locally in a browser.
-- Inspect the [aggregate screening data](results/summary.json) and [catalog comparison](results/catalog-comparison.json).
+- Open the [reasoning accuracy and latency report](docs/reasoning-accuracy-latency.html) or [semantic accuracy heatmap](docs/semantic-accuracy-heatmap.html) locally in a browser.
+- Inspect the [reasoning summary](results/reasoning-summary.json), [semantic screening data](results/summary.json), and [catalog comparison](results/catalog-comparison.json).
 
 The `/docs` folder also contains a GitHub Pages entry point. After this branch is merged, repository administrators can [publish it from the `main` branch's `/docs` folder](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## What is included
 
-`needle_haystack.py` uses Python's standard library to generate deterministic paired archives, reject ambiguous artifacts, load them through `codex exec` and `codex exec resume`, separate task accuracy from protocol compliance, persist resumable randomized waves, inspect rollout metrics, and build uncertainty-aware HTML heatmaps. It supports literal retrieval, semantic hard negatives, five-hop chains, revision tracking, and code repair with hidden tests.
+`needle_haystack.py` uses Python's standard library to generate deterministic paired archives, reject ambiguous artifacts, load them through `codex exec` and `codex exec resume`, persist resumable randomized waves, inspect rollout metrics, and build uncertainty-aware HTML reports. It supports literal retrieval, semantic hard negatives, arbitrary-length distributed chains, ordered state ledgers, revision tracking, and code repair with hidden tests. It records context-loading time, final question-turn latency, and total runtime separately.
 
 The repository intentionally excludes raw rollout files, session IDs, authentication data, generated model catalogs, and the 334 MB synthetic archive corpus. Those artifacts contain machine-local paths or version-coupled Codex data and are unnecessary to reproduce the experiment.
 
@@ -54,6 +56,20 @@ python3 needle_haystack.py run-wave \
 ```
 
 The runner never silently retries failures. It writes an atomic `wave-status.json` and a decision log to `wave-events.jsonl` after every job.
+
+Run the reasoning wave and build its report:
+
+```bash
+python3 needle_haystack.py run-wave \
+  waves/reasoning-chain-v2.json \
+  --output runs/reasoning-chain-v2
+
+python3 needle_haystack.py reasoning-report \
+  runs/reasoning-chain-v2 runs/reasoning-canary/ledger-*.result.json \
+  runs/reasoning-replication/ledger-*.result.json \
+  --output docs/reasoning-accuracy-latency.html \
+  --summary results/reasoning-summary.json
+```
 
 ## Scope
 
